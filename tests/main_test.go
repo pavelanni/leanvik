@@ -17,6 +17,12 @@ import (
 // agentTimeout is the time limit for one run of the agent in a test.
 const agentTimeout = 10 * time.Second
 
+// outputGrace is how long the output may stay open after the program ended.
+const outputGrace = time.Second
+
+// errOutputOpen means that the program ended, but a process that it started still has its output open.
+var errOutputOpen = errors.New("another process still has the output open")
+
 // agentBin is the path of the program to test.
 var agentBin string
 
@@ -55,28 +61,82 @@ type result struct {
 	exitCode int
 }
 
-// run starts bin and waits until it ends. An exit code other than 0 is a result, not an error.
+// run starts bin and waits until it ends. An exit code other than 0 is a result, not an error. A
+// process that still has the output open afterwards is an error.
 func run(ctx context.Context, bin string, args ...string) (result, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	// Without this, Run waits for every process that still has the output open.
-	cmd.WaitDelay = time.Second
+	stdout, err := newCapture()
+	if err != nil {
+		return result{}, err
+	}
+	stderr, err := newCapture()
+	if err != nil {
+		_, _ = stdout.finish(time.Now())
+		return result{}, err
+	}
 
-	err := cmd.Run()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdout = stdout.writer
+	cmd.Stderr = stderr.writer
+	runErr := cmd.Run()
+	deadline := time.Now().Add(outputGrace)
+	outText, outErr := stdout.finish(deadline)
+	errText, errErr := stderr.finish(deadline)
+
 	if ctx.Err() != nil {
 		return result{}, fmt.Errorf("running %s: %w", bin, ctx.Err())
 	}
 	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
+	if runErr != nil && !errors.As(runErr, &exitErr) {
+		return result{}, fmt.Errorf("running %s: %w", bin, runErr)
+	}
+	if err := errors.Join(outErr, errErr); err != nil {
 		return result{}, fmt.Errorf("running %s: %w", bin, err)
 	}
 	return result{
-		stdout:   stdout.String(),
-		stderr:   stderr.String(),
+		stdout:   outText,
+		stderr:   errText,
 		exitCode: cmd.ProcessState.ExitCode(),
 	}, nil
+}
+
+// capture collects one output of a program through a pipe. A buffer in exec.Cmd would be shorter,
+// but if the exit code isn't 0, Cmd doesn't report that the output is still open.
+type capture struct {
+	reader, writer *os.File
+	text           bytes.Buffer
+	done           chan error
+}
+
+func newCapture() (*capture, error) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	c := &capture{reader: reader, writer: writer, done: make(chan error, 1)}
+	go func() {
+		_, err := c.text.ReadFrom(reader)
+		c.done <- err
+	}()
+	return c, nil
+}
+
+// finish returns the output after the program ended. The pipe ends when the last process closes it,
+// so a process that still has it open at the deadline is reported.
+func (c *capture) finish(deadline time.Time) (string, error) {
+	_ = c.writer.Close()
+	deadlineErr := c.reader.SetReadDeadline(deadline)
+	if deadlineErr != nil {
+		_ = c.reader.Close() // Without a deadline, the read could wait forever.
+	}
+	err := <-c.done
+	_ = c.reader.Close()
+	if deadlineErr != nil {
+		return "", deadlineErr
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return "", errOutputOpen
+	}
+	return c.text.String(), err
 }
 
 // runAgent runs the program to test, and fails the test if it doesn't end in time.

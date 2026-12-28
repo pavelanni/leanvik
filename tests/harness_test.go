@@ -63,3 +63,15 @@ func TestHarness_RunStopsAtTimeLimit(t *testing.T) {
 		t.Errorf("run took %v, want less than 3s", d)
 	}
 }
+
+// A leftover process is an error whatever the exit code is, so that a failed task can't hide it.
+func TestHarness_RunReportsOpenOutput(t *testing.T) {
+	for _, script := range []string{"sleep 5 & exit 0", "sleep 5 & exit 2"} {
+		t.Run(script, func(t *testing.T) {
+			_, err := run(t.Context(), "/bin/sh", "-c", script)
+			if !errors.Is(err, errOutputOpen) {
+				t.Errorf("err = %v, want %v", err, errOutputOpen)
+			}
+		})
+	}
+}

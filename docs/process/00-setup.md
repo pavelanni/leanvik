@@ -33,6 +33,11 @@ at the end. The other choice was a new agent and a review for each task.
   ignores `rust-toolchain.toml`. On the machine that we used, both had version 1.101.0, so
   `cargo --version` alone couldn't show a mistake. `which cargo` can.
 
+- **The test setup missed a leftover process.** If the agent ended with exit code 0 and left a process
+  running, the test failed, as it should. With any other exit code it passed, because Go's `exec.Cmd`
+  reports only the exit code then. The review by the second AI agent found this. It matters for R12,
+  where the agent has to stop its processes and end with exit code 1.
+
 ## What the person decided
 
 - To approve the design, including the parts that are marked as proposed there.
