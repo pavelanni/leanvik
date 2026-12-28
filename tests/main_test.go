@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,8 +21,14 @@ const agentTimeout = 10 * time.Second
 // outputGrace is how long the output may stay open after the program ended.
 const outputGrace = time.Second
 
+// maxOutput is how many bytes of stdout, and of stderr, a program may print in a test.
+const maxOutput = 10 << 20
+
 // errOutputOpen means that the program ended, but a process that it started still has its output open.
 var errOutputOpen = errors.New("another process still has the output open")
+
+// errOutputTooLarge means that the program printed more than maxOutput.
+var errOutputTooLarge = errors.New("too much output")
 
 // agentBin is the path of the program to test.
 var agentBin string
@@ -82,15 +89,12 @@ func run(ctx context.Context, bin string, args ...string) (result, error) {
 	outText, outErr := stdout.finish(deadline)
 	errText, errErr := stderr.finish(deadline)
 
-	if ctx.Err() != nil {
-		return result{}, fmt.Errorf("running %s: %w", bin, ctx.Err())
+	if err := errors.Join(ctx.Err(), outErr, errErr); err != nil {
+		return result{}, fmt.Errorf("running %s: %w", bin, err)
 	}
 	var exitErr *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &exitErr) {
 		return result{}, fmt.Errorf("running %s: %w", bin, runErr)
-	}
-	if err := errors.Join(outErr, errErr); err != nil {
-		return result{}, fmt.Errorf("running %s: %w", bin, err)
 	}
 	return result{
 		stdout:   outText,
@@ -114,7 +118,11 @@ func newCapture() (*capture, error) {
 	}
 	c := &capture{reader: reader, writer: writer, done: make(chan error, 1)}
 	go func() {
-		_, err := c.text.ReadFrom(reader)
+		_, err := c.text.ReadFrom(io.LimitReader(reader, maxOutput+1))
+		if c.text.Len() > maxOutput {
+			err = errOutputTooLarge
+			_ = reader.Close() // The program can't write any more, so it doesn't wait for us.
+		}
 		c.done <- err
 	}()
 	return c, nil
@@ -130,13 +138,13 @@ func (c *capture) finish(deadline time.Time) (string, error) {
 	}
 	err := <-c.done
 	_ = c.reader.Close()
-	if deadlineErr != nil {
-		return "", deadlineErr
-	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return "", errOutputOpen
 	}
-	return c.text.String(), err
+	if err != nil {
+		return "", err
+	}
+	return c.text.String(), nil
 }
 
 // runAgent runs the program to test, and fails the test if it doesn't end in time.

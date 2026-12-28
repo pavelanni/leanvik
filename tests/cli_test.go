@@ -13,7 +13,8 @@ func TestCLI_NoArgumentsIsWrongUsage(t *testing.T) {
 	if got.stdout != "" {
 		t.Errorf("stdout = %q, want it empty", got.stdout)
 	}
-	if !strings.HasPrefix(got.stderr, "error: ") || strings.Count(got.stderr, "\n") != 1 {
+	line, rest, ended := strings.Cut(got.stderr, "\n")
+	if !strings.HasPrefix(line, "error: ") || !ended || rest != "" {
 		t.Errorf("stderr = %q, want one line that starts with \"error: \"", got.stderr)
 	}
 }

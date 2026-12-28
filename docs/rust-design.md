@@ -110,8 +110,8 @@ How they work **(proposed)**:
   absolute, because Go runs the tests inside `tests/`.
 - The tests always run with `-count=1`. Go's test cache doesn't notice a rebuilt program outside its
   own module, so it would show an old result.
-- A test fails if the agent ends but leaves a process that still has its output open, whatever the
-  exit code is.
+- A test fails if a process still has the agent's output open one second after the agent ended,
+  whatever the exit code is. It also fails if the agent prints more than 10 MiB.
 - The names start with the rule, for example `TestR05_RunsAllToolCallsInOrder`.
 - The mock model server returns prepared answers in order and records the requests. A test checks
   both what the agent printed and what it sent.

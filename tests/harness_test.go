@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,5 +74,20 @@ func TestHarness_RunReportsOpenOutput(t *testing.T) {
 				t.Errorf("err = %v, want %v", err, errOutputOpen)
 			}
 		})
+	}
+}
+
+// A program that prints without end must not fill the memory of the computer.
+func TestHarness_RunLimitsOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	script := fmt.Sprintf("head -c %d /dev/zero", maxOutput+1<<20)
+	_, err := run(ctx, "/bin/sh", "-c", script)
+	if !errors.Is(err, errOutputTooLarge) {
+		t.Errorf("err = %v, want %v", err, errOutputTooLarge)
+	}
+	if ctx.Err() != nil {
+		t.Error("the program ran until the time limit, want it stopped earlier")
 	}
 }
