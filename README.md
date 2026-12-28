@@ -1,0 +1,64 @@
+# Leanvik
+
+Leanvik is a small AI agent that shows how to build a lean agent yourself, with an AI coding agent
+doing much of the work. It gets one task, works on it with a few tools, prints the answer and exits.
+
+> [!WARNING]
+> **This is a demo, not a product.** It shows only the first steps of building an agent, and it
+> deliberately leaves out parts that production agents need. Don't use it for production work.
+>
+> **Run it only in a container or sandbox.** The agent can run any command that the model asks for,
+> and it follows the text of its skills. Use only skills that you trust, and don't give it access to
+> secrets or data that you can't afford to lose or leak.
+
+**Status on 2026-12-28:** there is a [specification](SPEC.md), but no code yet. The first version
+will be in Rust.
+
+## Why this project exists
+
+Leanvik started from two other projects:
+
+- **[Tarvik](https://github.com/redhat-et/tarvik)** is a lightweight agent runtime in Go. Developing
+  it taught us which small mistakes break an agent, for example a time limit that stops the shell
+  but not the program that the shell started.
+- **[Lean Agents](https://github.com/redhat-et/leanagents)** measures how many agents fit on a
+  server or a cluster. It has the benchmarks, the results and a
+  [methodology for building lean agents](https://github.com/redhat-et/leanagents/blob/main/docs/methodology.md).
+
+Leanvik turns these lessons into a short specification, and then into an agent that is small enough
+to read. "Lean" is a design choice, not a property of one product or language.
+
+## What it will do
+
+| Part | What it does |
+| --- | --- |
+| Loop | Asks the model, runs its tool calls, and repeats until the model answers |
+| Model | Any server with an OpenAI-compatible API |
+| Tools | Runs commands, reads and writes files, and uses tools from MCP servers |
+| Skills | Reads instructions in the [Agent Skills](https://agentskills.io/specification) format |
+
+The [specification](SPEC.md) has the exact behavior, and the lesson behind many of the rules.
+
+## What is left out on purpose
+
+- **Safety controls:** no approval questions before a command runs, and no sandbox of its own
+- **Long work:** no long-term memory and no summaries of long conversations. If the context is full,
+  the task fails
+- **Coordination:** no planning modules and no subagents
+- **Operation:** no server and no user interface
+
+A production agent needs at least some of these, and others such as access control, monitoring and
+audit logs. If you need a lean runtime for more than a demo, look at Tarvik first.
+
+## How it is built
+
+- **Specification first:** the rules describe behavior, not a language, so that other languages can
+  follow later. Each language gets its own folder, starting with `rust/`.
+- **One set of tests:** the tests run the finished program from outside, so they work for all
+  languages.
+- **The process is part of the demo:** we record the prompts, the mistakes, the decisions that a
+  person had to make, the time and the tokens.
+
+## License
+
+[Apache License 2.0](LICENSE)
