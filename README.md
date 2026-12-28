@@ -11,8 +11,8 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > and it follows the text of its skills. Use only skills that you trust, and don't give it access to
 > secrets or data that you can't afford to lose or leak.
 
-**Status on 2026-12-28:** there is a [specification](SPEC.md), but no code yet. The first version
-will be in Rust.
+**Status on 2026-12-28:** there is a [specification](SPEC.md) and the setup for the first version, in
+Rust. The program builds, but it can't run tasks yet.
 
 ## Why this project exists
 
@@ -58,6 +58,21 @@ audit logs. If you need a lean runtime for more than a demo, look at Tarvik firs
   languages.
 - **The process is part of the demo:** we record the prompts, the mistakes, the decisions that a
   person had to make, the time and the tokens.
+
+## Build and test
+
+You need [rustup](https://rustup.rs/), Go 1.27.5 and
+[golangci-lint](https://golangci-lint.run/) 2.16.0. Then run:
+
+```bash
+make check
+```
+
+It builds the program and runs the same checks as CI. The first run downloads the Rust version that
+`rust/rust-toolchain.toml` names.
+
+If you also have Rust from Homebrew, `~/.cargo/bin` must come first in your `PATH`. Otherwise the
+pinned version is ignored without a warning. `which cargo` shows which one you use.
 
 ## License
 
