@@ -110,12 +110,15 @@ How they work **(proposed)**:
   absolute, because Go runs the tests inside `tests/`.
 - The tests always run with `-count=1`. Go's test cache doesn't notice a rebuilt program outside its
   own module, so it would show an old result.
+- A test fails if the agent ends but leaves a process that still has its output open, whatever the
+  exit code is.
 - The names start with the rule, for example `TestR05_RunsAllToolCallsInOrder`.
 - The mock model server returns prepared answers in order and records the requests. A test checks
   both what the agent printed and what it sent.
 - The mock servers use only the standard library. For MCP, we decide in PR 8 whether to use the
   official Go SDK instead.
-- Tests of time limits use limits of 1 or 2 seconds.
+- Tests of the agent's time limits use limits of 1 or 2 seconds, because the settings are whole
+  seconds. Tests of the Go helpers can use shorter ones.
 
 Only unit tests for small pure functions, such as cutting text, are in Rust.
 

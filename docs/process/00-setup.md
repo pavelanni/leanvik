@@ -1,11 +1,28 @@
 # PR 0: setup
 
-This page covers the planning session, which wrote the [specification](../../SPEC.md) and the
-[design](../rust-design.md), and the session for PR 0: toolchain, CI and the Go test setup.
+This page covers two planning sessions and the session for PR 0: toolchain, CI and the Go test setup.
+The first planning session reviewed the draft of the [specification](../../SPEC.md) and extended it.
+The second one wrote the [design](../rust-design.md).
 
 ## Prompt
 
-**Planning session:** not recorded.
+These are the prompts that started each session. `[...]` marks personal details that we left out.
+
+**Specification:**
+
+```text
+please review the spec in @SPEC.md . First question: if in the future we are going to develop on
+this spec in other languages, should we create several subdirectories in this project? I.e., if we
+start with Rust, should we create ./rust here and develop there?
+```
+
+**Design:**
+
+```text
+please read this project's docs: @README.md and @SPEC.md. Don't read the Hindsight memory just yet
+because we want to start clean. The first step will be to develop the Rust version of Leanvik. Let's
+plan it step by step. Remember that we have to show all steps to our future readers. [...]
+```
 
 **PR 0:** a new session, with the specification and the design as its only documents about the project:
 
@@ -48,7 +65,16 @@ The person wrote no code in this PR, as planned.
 
 ## Time and tokens
 
-| Session | Time | Tokens |
-| --- | --- | --- |
-| Planning | Not recorded | Not recorded |
-| PR 0 | Not recorded | Not recorded |
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| Specification | 10 minutes | 128,626 | 1,383,880 | 17,832 |
+| Design | 18 minutes | 82,555 | 1,433,418 | 16,425 |
+| PR 0, with the review by the second AI agent | 11 minutes | 178,500 | 2,863,295 | 41,240 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6.
+
+- **Working time** leaves out pauses of more than 5 minutes, for example while the person was reading or
+  CI was waiting for a runner.
+- **Cached input** is the earlier conversation, which the model reads again with each request.
+- **PR 0** counts until CI passed on both systems. Later changes after review comments aren't included.
+- **Not recorded:** the work on the first draft of the specification, before these sessions.
