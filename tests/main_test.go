@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,9 +69,9 @@ type result struct {
 	exitCode int
 }
 
-// run starts bin and waits until it ends. An exit code other than 0 is a result, not an error. A
+// run starts bin with stdin as its input, and waits until it ends. An exit code other than 0 is a result, not an error. A
 // process that still has the output open afterwards is an error.
-func run(ctx context.Context, bin string, args ...string) (result, error) {
+func run(ctx context.Context, stdin io.Reader, bin string, args ...string) (result, error) {
 	stdout, err := newCapture()
 	if err != nil {
 		return result{}, err
@@ -82,6 +83,7 @@ func run(ctx context.Context, bin string, args ...string) (result, error) {
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdin = stdin
 	cmd.Stdout = stdout.writer
 	cmd.Stderr = stderr.writer
 	runErr := cmd.Run()
@@ -147,13 +149,19 @@ func (c *capture) finish(deadline time.Time) (string, error) {
 	return c.text.String(), nil
 }
 
-// runAgent runs the program to test, and fails the test if it doesn't end in time.
+// runAgent runs the program to test with empty stdin.
 func runAgent(t *testing.T, args ...string) result {
+	t.Helper()
+	return runAgentStdin(t, "", args...)
+}
+
+// runAgentStdin runs the program to test, and fails the test if it doesn't end in time.
+func runAgentStdin(t *testing.T, stdin string, args ...string) result {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
 	defer cancel()
 
-	got, err := run(ctx, agentBin, args...)
+	got, err := run(ctx, strings.NewReader(stdin), agentBin, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

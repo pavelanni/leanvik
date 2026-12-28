@@ -5,8 +5,14 @@ import (
 	"testing"
 )
 
-func TestCLI_NoArgumentsIsWrongUsage(t *testing.T) {
-	got := runAgent(t)
+// notYet is in every error about a part of the agent that doesn't exist yet. Until the agent can
+// answer a question, such an error is how a test sees that the input itself was accepted.
+const notYet = " yet"
+
+// errorLine checks the result of wrong usage or settings: exit code 2, and one error line that has
+// all parts. It returns the line.
+func errorLine(t *testing.T, got result, parts ...string) string {
+	t.Helper()
 	if got.exitCode != 2 {
 		t.Errorf("exit code = %d, want 2", got.exitCode)
 	}
@@ -16,5 +22,77 @@ func TestCLI_NoArgumentsIsWrongUsage(t *testing.T) {
 	line, rest, ended := strings.Cut(got.stderr, "\n")
 	if !strings.HasPrefix(line, "error: ") || !ended || rest != "" {
 		t.Errorf("stderr = %q, want one line that starts with \"error: \"", got.stderr)
+	}
+	for _, part := range parts {
+		if !strings.Contains(line, part) {
+			t.Errorf("error line = %q, want it to contain %q", line, part)
+		}
+	}
+	return line
+}
+
+// wantUsageError checks that the agent refused the input because it is wrong, and not only because
+// a part of the agent doesn't exist yet.
+func wantUsageError(t *testing.T, got result, parts ...string) {
+	t.Helper()
+	if line := errorLine(t, got, parts...); strings.Contains(line, notYet) {
+		t.Errorf("error line = %q, want an error about the input", line)
+	}
+}
+
+// wantNotYet checks that the input was accepted, but needs a part that doesn't exist yet.
+func wantNotYet(t *testing.T, got result, parts ...string) {
+	t.Helper()
+	errorLine(t, got, append(parts, notYet)...)
+}
+
+func TestCLI_WrongUsage(t *testing.T) {
+	const path = "agent.toml"
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no arguments", nil, "--config"},
+		{"no task", []string{"--config", path}, "task"},
+		{"no config", []string{"question"}, "--config"},
+		{"no path", []string{"--config"}, "--config"},
+		{"config twice", []string{"--config", path, "--config", path, "question"}, "--config"},
+		{"two tasks", []string{"--config", path, "one", "two"}, "task"},
+		{"unknown option", []string{"--config", path, "--verbose"}, "--verbose"},
+		{"empty task", []string{"--config", path, ""}, "task"},
+		{"task of whitespace", []string{"--config", path, " \n"}, "task"},
+		{"task that isn't UTF-8", []string{"--config", path, "\xff"}, "UTF-8"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantUsageError(t, runAgent(t, tt.args...), tt.want)
+		})
+	}
+}
+
+func TestCLI_AcceptsBothOrders(t *testing.T) {
+	const path = "agent.toml"
+	wantNotYet(t, runAgent(t, "--config", path, "question"))
+	wantNotYet(t, runAgent(t, "question", "--config", path))
+}
+
+func TestCLI_TaskFromStdin(t *testing.T) {
+	const path = "agent.toml"
+	wantNotYet(t, runAgentStdin(t, "question\n", "--config", path, "-"))
+
+	tests := []struct {
+		name  string
+		stdin string
+		want  string
+	}{
+		{"empty", "", "task"},
+		{"whitespace", " \n", "task"},
+		{"not UTF-8", "\xff", "UTF-8"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantUsageError(t, runAgentStdin(t, tt.stdin, "--config", path, "-"), tt.want)
+		})
 	}
 }

@@ -21,6 +21,12 @@ leanvik --config agent.toml "Answer this question..."
 
 It works on one task and exits. With `-` as the task, it reads the task from stdin.
 
+- `--config` is required, exactly once, before or after the task.
+- A task that starts with a hyphen is wrong usage, so that a mistyped option doesn't become a task.
+  Such a task can still come from stdin.
+- An empty task is wrong usage, also from stdin. A task with only whitespace counts as empty. Other
+  tasks aren't changed.
+
 | Output | Content |
 | --- | --- |
 | stdout | Only the final answer |
