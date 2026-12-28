@@ -74,6 +74,15 @@ It builds the program and runs the same checks as CI. The first run downloads th
 If you also have Rust from Homebrew, `~/.cargo/bin` must come first in your `PATH`. Otherwise the
 pinned version is ignored without a warning. `which cargo` shows which one you use.
 
+## Dependencies
+
+The Rust version uses few crates, and each one needs a reason:
+
+| Crate | Why |
+| --- | --- |
+| `serde` | Turns the settings into Rust structs, and rejects unknown keys |
+| `toml` | Reads the format of the settings file |
+
 ## License
 
 [Apache License 2.0](LICENSE)

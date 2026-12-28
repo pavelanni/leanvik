@@ -128,9 +128,13 @@ Only unit tests for small pure functions, such as cutting text, are in Rust.
 This needs `cargo` from `rustup`. If Homebrew's Rust comes first in the `PATH`, the file is ignored
 without a warning.
 
-CI **(proposed)** runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`,
-`golangci-lint` and the Go tests, on Linux and macOS. Both matter, because process groups and signals
-are where they could differ.
+CI **(proposed)** runs `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,
+`cargo test --locked`, `golangci-lint` and the Go tests, on Linux and macOS. Both matter, because
+process groups and signals are where they could differ.
+
+- **`--locked`** makes Cargo fail if `Cargo.lock` doesn't match `Cargo.toml`, so CI tests exactly the
+  crates that we committed.
+- **`--all-targets`** makes clippy check the unit tests too.
 
 Versions checked on 2026-12-28. The choice of crates, except `tokio` and `rmcp`, is **proposed**.
 

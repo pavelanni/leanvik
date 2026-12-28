@@ -1,3 +1,5 @@
+mod config;
+
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::PathBuf;
@@ -8,7 +10,6 @@ const EXIT_USAGE: u8 = 2;
 
 /// The arguments of the command line.
 struct Args {
-    #[allow(dead_code, reason = "the next commit reads the settings")]
     config: PathBuf,
     /// The task as it was written, so `-` still means stdin.
     task: String,
@@ -28,6 +29,7 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     // args_os, because args panics if an argument isn't valid UTF-8.
     let args = parse_args(std::env::args_os().skip(1))?;
+    let _config = config::load(&args.config)?;
     let _task = read_task(args.task)?;
     Err("this version can't run tasks yet".into())
 }

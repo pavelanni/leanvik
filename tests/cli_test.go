@@ -47,7 +47,7 @@ func wantNotYet(t *testing.T, got result, parts ...string) {
 }
 
 func TestCLI_WrongUsage(t *testing.T) {
-	const path = "agent.toml"
+	path := writeConfig(t, minimalConfig)
 	tests := []struct {
 		name string
 		args []string
@@ -72,13 +72,13 @@ func TestCLI_WrongUsage(t *testing.T) {
 }
 
 func TestCLI_AcceptsBothOrders(t *testing.T) {
-	const path = "agent.toml"
+	path := writeConfig(t, minimalConfig)
 	wantNotYet(t, runAgent(t, "--config", path, "question"))
 	wantNotYet(t, runAgent(t, "question", "--config", path))
 }
 
 func TestCLI_TaskFromStdin(t *testing.T) {
-	const path = "agent.toml"
+	path := writeConfig(t, minimalConfig)
 	wantNotYet(t, runAgentStdin(t, "question\n", "--config", path, "-"))
 
 	tests := []struct {

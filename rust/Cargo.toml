@@ -7,3 +7,8 @@ publish = false
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# Without the default features, because we only read TOML and never write it.
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
