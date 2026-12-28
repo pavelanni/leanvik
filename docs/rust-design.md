@@ -1,6 +1,6 @@
 # Design of the Rust version
 
-Status: approved on 2026-12-28. No code yet.
+Status: approved on 2026-12-28. PR 0 adds the setup.
 
 [SPEC.md](../SPEC.md) says what the agent does. This document says how we build the first version, in
 which order, and why. If the two differ on behavior, the specification wins. The list of PRs below
@@ -74,6 +74,8 @@ ignores such a setting silently.
 
 ```text
 SPEC.md
+Makefile             build, lint, test: the same commands for people and CI
+.github/workflows/   CI
 docs/rust-design.md
 docs/process/        one page per PR
 tests/               Go module: tests, mock model server, mock MCP server
@@ -104,13 +106,19 @@ Rewriting the tests in Rust is a possible exercise for readers.
 How they work **(proposed)**:
 
 - The environment variable `LEANVIK_BIN` has the path of the program to test, so the same tests run
-  against every language. Without it, the tests stop with an error.
+  against every language. Without it, the tests stop with an error. The path must be
+  absolute, because Go runs the tests inside `tests/`.
+- The tests always run with `-count=1`. Go's test cache doesn't notice a rebuilt program outside its
+  own module, so it would show an old result.
+- A test fails if a process still has the agent's output open one second after the agent ended,
+  whatever the exit code is. It also fails if the agent prints more than 10 MiB.
 - The names start with the rule, for example `TestR05_RunsAllToolCallsInOrder`.
 - The mock model server returns prepared answers in order and records the requests. A test checks
   both what the agent printed and what it sent.
 - The mock servers use only the standard library. For MCP, we decide in PR 8 whether to use the
   official Go SDK instead.
-- Tests of time limits use limits of 1 or 2 seconds.
+- Tests of the agent's time limits use limits of 1 or 2 seconds, because the settings are whole
+  seconds. Tests of the Go helpers can use shorter ones.
 
 Only unit tests for small pure functions, such as cutting text, are in Rust.
 
