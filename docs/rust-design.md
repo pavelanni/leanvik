@@ -1,26 +1,36 @@
 # Design of the Rust version
 
-Status: draft from 2026-12-28, waiting for approval. No code yet.
+Status: approved on 2026-12-28. No code yet.
 
 [SPEC.md](../SPEC.md) says what the agent does. This document says how we build the first version, in
 which order, and why. If the two differ on behavior, the specification wins. The list of PRs below
 replaces the shorter list in the specification's process section.
 
-Decisions marked **(proposed)** were suggested by the AI agent and not discussed yet.
+Decisions marked **(proposed)** were suggested by the AI agent and accepted in the review of this
+document.
 
 ## Goals
 
 - **For readers:** they can follow how a lean agent grows, one small step at a time, including the
   mistakes.
-- **For the reviewer:** practice Rust on real code. The reviewer prefers Go, has finished Rustlings
-  and has done a few small learning projects. So we skip the basic syntax and explain ownership
-  across `async`, error types and process handling.
+- **For the reviewer:** practice Rust on real code, see [What you need to know](#what-you-need-to-know).
 - **For the project:** meet the specification's "Done means" section.
 
 What would make this a failure, even if all tests pass: code that the reviewer can't explain, PRs
 too large to follow, or a cleaned-up history that hides what went wrong.
 
 All sizes and the number of PRs are estimates. We change them when we learn more.
+
+## What you need to know
+
+You don't have to be an expert in Rust to review this code, or to build the agent yourself along with
+us. If you have completed [Rustlings](https://rustlings.rust-lang.org/), you know enough to follow
+what the AI agent is doing, and to use each step as an exercise.
+
+- **We expect** the basics: ownership and borrowing, structs, enums, `match`, `Option` and `Result`.
+- **We explain** what is new in each PR, for example `async`, our own error types, and how to start
+  and stop processes.
+- **For the tests,** it helps if you can read simple Go, but you don't have to write any.
 
 ## Approaches
 
@@ -85,9 +95,9 @@ The split into files is **proposed**. A file is created in the PR that needs it,
 
 | Language | For | Against |
 | --- | --- | --- |
-| **Go** | The standard library has HTTP servers and process handling. The reviewer reads it quickly | A second toolchain |
+| **Go** | The standard library has HTTP servers and process handling. Easy to read, also without much Go experience | A second toolchain |
 | Python with pytest | Known to many readers who work with AI | A second toolchain, an environment and packages |
-| Rust | More practice, one toolchain | Less neutral for later languages, and harder to review now |
+| Rust | More practice, one toolchain | Less neutral for later languages, and more new Rust to review in each PR |
 
 Rewriting the tests in Rust is a possible exercise for readers.
 
@@ -127,8 +137,8 @@ Versions checked on 2026-12-28. The choice of crates, except `tokio` and `rmcp`,
 Not used **(proposed)**:
 
 - **`clap`:** the agent has one option and one argument, so the standard library is enough.
-- **`anyhow` and `thiserror`:** we write our error types by hand, because they are part of what the
-  reviewer wants to learn.
+- **`anyhow` and `thiserror`:** we write our error types by hand, because they are a good
+  exercise and show how errors work in Rust.
 
 Two choices wait for their PR. Stopping a process group needs a system call, and our own code has no
 `unsafe`, so PR 7 needs a small crate such as `nix` or `rustix`. PR 10 decides how to parse the
