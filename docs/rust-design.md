@@ -166,5 +166,4 @@ The answers change behavior, so they go into `SPEC.md`, not here.
 | --- | --- | --- |
 | What if `allowed_tools` names a tool that doesn't exist? | Exit code 2, like an unknown setting. For MCP tools, after the servers have started | PR 1, PR 8 |
 | Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | PR 8 |
-| Is there a `total` line if the agent is stopped with a signal? | Yes, because it ends with exit code 1 | PR 7 |
 | How does the agent cut a result inside a character of several bytes? | Before the character, so that the text stays valid UTF-8 | PR 4 |
