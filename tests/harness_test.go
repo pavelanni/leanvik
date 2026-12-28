@@ -1,0 +1,65 @@
+package tests
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHarness_CheckBin(t *testing.T) {
+	dir := t.TempDir()
+	writeFile := func(name string, mode os.FileMode) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, mode); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		wantErr string // empty: no error
+	}{
+		{"unset", "", "not set"},
+		{"relative", "rust/target/debug/leanvik", "absolute path"},
+		{"missing", filepath.Join(dir, "missing"), "no such file"},
+		{"folder", dir, "not an executable file"},
+		{"not executable", writeFile("plain", 0o600), "not an executable file"},
+		{"valid", writeFile("program", 0o700), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkBin(tt.path)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("checkBin(%q) = %v, want no error", tt.path, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("checkBin(%q) = %v, want an error with %q", tt.path, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The background process keeps the output open after the shell is stopped.
+func TestHarness_RunStopsAtTimeLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := run(ctx, "/bin/sh", "-c", "sleep 5 & sleep 5")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want deadline exceeded", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("run took %v, want less than 3s", d)
+	}
+}
