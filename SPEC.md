@@ -62,6 +62,10 @@ the file or the command line.
 
 An unknown setting is an error, so that a typing mistake can't switch off a limit.
 
+A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
+message that has the name. Most likely it is a typing mistake, and the model would miss a tool
+without anyone noticing. The agent checks the names of MCP tools after their servers have started.
+
 ## Interface
 
 The tests check these names and formats, so they are the same in all languages. The wording of
