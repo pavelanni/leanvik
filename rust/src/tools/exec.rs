@@ -6,13 +6,19 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::net::unix::pipe::Receiver;
 use tokio::process::{Child, Command};
+use tokio::time::{sleep, timeout};
 
 use super::TRUNCATED;
+
+/// How long we read the output after we stopped the group. Usually it ends at once. But a program outside the
+/// group, for example in its own session, can keep it open.
+const DRAIN: Duration = Duration::from_secs(1);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,15 +45,24 @@ pub fn definition(limit: Duration) -> (&'static str, String, Value) {
     ("exec", description, parameters)
 }
 
-/// Runs a command and returns its output with the markers, at most `max` bytes. A command that fails is a
-/// result too. An error means that it didn't start.
-pub async fn exec(workspace: &Path, args: ExecArgs, max: usize) -> Result<String, String> {
-    let (mut child, mut pipe) = start(workspace, &args.command)
+/// Runs a command for at most `limit` and returns its output with the markers, at most `max` bytes. A command
+/// that fails or that we stop is a result too. An error means that it didn't start.
+pub async fn exec(
+    workspace: &Path,
+    args: ExecArgs,
+    limit: Duration,
+    max: usize,
+) -> Result<String, String> {
+    let (mut child, group, mut pipe) = start(workspace, &args.command)
         .map_err(|error| format!("starting the command: {error}"))?;
     let mut output = Output::new(max);
 
-    let status = tokio::select! {
-        status = child.wait() => status.map_err(|error| format!("waiting for the command: {error}"))?,
+    let marker = tokio::select! {
+        status = child.wait() => {
+            let status = status.map_err(|error| format!("waiting for the command: {error}"))?;
+            format!("[exit code: {}]", exit_code(status))
+        }
+        () = sleep(limit) => format!("[timed out after {} seconds]", limit.as_secs()),
         // Read at the same time, because a command waits while the pipe is full. The output can end before
         // the command, so this branch never ends the select.
         () = async {
@@ -55,14 +70,27 @@ pub async fn exec(workspace: &Path, args: ExecArgs, max: usize) -> Result<String
             std::future::pending().await
         } => unreachable!("the branch never ends"),
     };
-    // What the command wrote just before its end is still in the pipe.
-    output.read_from(&mut pipe).await;
-    Ok(output.into_result(&format!("[exit code: {}]", exit_code(status))))
+    drop(group);
+    // What the command wrote just before its end is still in the pipe. We don't wait for the shell after the
+    // time limit, because a program that hangs in the system can't end.
+    let _ = timeout(DRAIN, output.read_from(&mut pipe)).await;
+    Ok(output.into_result(&marker))
 }
 
-/// Starts the shell. Returns it with the reading end of one pipe for stdout and stderr, so that both stay in
-/// order.
-fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Receiver)> {
+/// A process group. Dropping it stops all its programs. That also happens if the task itself is stopped while
+/// `exec` waits, because Rust then drops the values of `exec`.
+struct Group(Pid);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // SIGKILL, because programs can ignore the other signals. An error means that all have ended already.
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}
+
+/// Starts the shell in its own process group. Returns both with the reading end of one pipe for stdout and
+/// stderr, so that both stay in order.
+fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Group, Receiver)> {
     let (reader, writer) = std::io::pipe()?;
     let pipe = Receiver::from_owned_fd(OwnedFd::from(reader))?;
     // This statement also drops the Command with our copies of the writing end. As long as we have one, the
@@ -72,11 +100,18 @@ fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Receiver)> 
         .arg(command)
         .current_dir(workspace)
         .env_remove("LLM_API_KEY")
+        // 0: a new group with the ID of the shell.
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer)
         .spawn()?;
-    Ok((child, pipe))
+    let group = child
+        .id()
+        .and_then(|id| Pid::from_raw(id.cast_signed()))
+        .map(Group)
+        .ok_or_else(|| std::io::Error::other("the shell has no process ID"))?;
+    Ok((child, group, pipe))
 }
 
 /// The exit code as shells show it: 128 plus the number of the signal, if one ended the command.

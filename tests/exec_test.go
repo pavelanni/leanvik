@@ -1,12 +1,66 @@
 package tests
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
+
+// helperVariable turns the test program into a helper that starts a program in its own session. There is no
+// command for this on both macOS and Linux.
+const helperVariable = "LEANVIK_TEST_HELPER"
+
+// startOtherSession starts a program that keeps the output open for 4 seconds, and doesn't wait for it. It
+// returns the exit code of the helper.
+func startOtherSession() int {
+	cmd := exec.Command("sleep", "4")
+	cmd.Stdout = os.Stdout
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// alivePipe creates a named pipe that shows whether the programs of a command still run. The command opens
+// it with "exec 3> PATH", and all programs that it starts inherit it. alive reports whether one of them
+// still has it open. Unlike a check of the process ID, this ignores processes that ended but that nobody has
+// waited for, as in a container without an init process.
+func alivePipe(t *testing.T) (path string, alive func() bool) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "alive")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Before the command, because it can open the pipe for writing only if somebody reads it.
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	return path, func() bool {
+		t.Helper()
+		// A stopped process needs a moment to end.
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			n, err := syscall.Read(fd, make([]byte, 1))
+			if n == 0 && err == nil {
+				return false
+			}
+			if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+				t.Fatalf("reading the pipe: %d bytes, %v", n, err)
+			}
+		}
+		return true
+	}
+}
 
 // execCommand runs the agent with one call of exec in a new workspace. It returns the result that the
 // model gets, and what the agent printed. top has more settings.
@@ -132,4 +186,96 @@ func TestR13_ExecHidesAPIKey(t *testing.T) {
 	if header := m.request(t, 1).header.Get("Authorization"); header != "Bearer "+key {
 		t.Errorf("Authorization = %q, want the key", header)
 	}
+}
+
+func TestHarness_AlivePipe(t *testing.T) {
+	path, alive := alivePipe(t)
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "exec 3> "+path+"; echo ready; exec sleep 5")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdout.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if !alive() {
+		t.Error("alive = false, want true while the program runs")
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if alive() {
+		t.Error("alive = true, want false after the program was stopped")
+	}
+}
+
+// The limits here are more than the agent needs, for slow computers, but less than the programs run.
+func TestR12_ExecStopsCommands(t *testing.T) {
+	helper, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		timeout int    // seconds
+		command string // after "exec 3> PATH"
+		want    string // the end of the result
+		max     time.Duration
+	}{
+		{"time limit", 1, "echo start; sleep 30 & sleep 30",
+			"start\n[timed out after 1 seconds]", 4 * time.Second},
+		{"program in the background", 5, "sleep 30 & echo hi",
+			"hi\n[exit code: 0]", 3 * time.Second},
+		{"ignored signals", 1, "trap '' TERM INT HUP; sleep 30",
+			"[timed out after 1 seconds]", 4 * time.Second},
+		{"output closed early", 1, "exec >&- 2>&-; sleep 30",
+			"[timed out after 1 seconds]", 4 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path, alive := alivePipe(t)
+			start := time.Now()
+			top := fmt.Sprintf("exec_timeout_seconds = %d\n", tt.timeout)
+			text, got := execCommand(t, top, "exec 3> "+path+"; "+tt.command)
+			if d := time.Since(start); d > tt.max {
+				t.Errorf("the agent took %v, want less than %v", d, tt.max)
+			}
+			if text != tt.want {
+				t.Errorf("result = %q, want %q", text, tt.want)
+			}
+			if !strings.Contains(got.stderr, " status=ok\n") {
+				t.Errorf("stderr = %q, want status=ok", got.stderr)
+			}
+			if alive() {
+				t.Error("a program of the command still runs")
+			}
+		})
+	}
+
+	t.Run("endless output", func(t *testing.T) {
+		t.Parallel()
+		text, got := execCommand(t, "exec_timeout_seconds = 1\n", "yes")
+		if end := "\n[truncated]\n[timed out after 1 seconds]"; !strings.HasSuffix(text, end) {
+			t.Errorf("the result ends with %q, want %q", text[max(0, len(text)-60):], end)
+		}
+		if got.maxRSS > 64<<20 {
+			t.Errorf("the agent used %d MiB, want less than 64", got.maxRSS>>20)
+		}
+	})
+
+	// R12 doesn't cover programs in their own session. But they can't block the agent either.
+	t.Run("other session has the output", func(t *testing.T) {
+		t.Parallel()
+		start := time.Now()
+		text, _ := execCommand(t, "exec_timeout_seconds = 5\n", helperVariable+"=1 '"+helper+"'; echo hi")
+		if want := "hi\n[exit code: 0]"; text != want {
+			t.Errorf("result = %q, want %q", text, want)
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Errorf("the agent took %v, want less than 3s", d)
+		}
+	})
 }

@@ -38,6 +38,9 @@ var errOutputTooLarge = errors.New("too much output")
 var agentBin string
 
 func TestMain(m *testing.M) {
+	if os.Getenv(helperVariable) != "" {
+		os.Exit(startOtherSession())
+	}
 	agentBin = os.Getenv("LEANVIK_BIN")
 	if err := checkBin(agentBin); err != nil {
 		fmt.Fprintln(os.Stderr, "LEANVIK_BIN:", err)

@@ -91,7 +91,15 @@ impl Tools {
             ));
         }
         match name {
-            "exec" => exec::exec(&self.workspace, parse(arguments)?, self.max_result_bytes).await,
+            "exec" => {
+                exec::exec(
+                    &self.workspace,
+                    parse(arguments)?,
+                    self.exec_timeout,
+                    self.max_result_bytes,
+                )
+                .await
+            }
             "read_file" => {
                 files::read_file(&self.workspace, parse(arguments)?, self.max_result_bytes)
             }

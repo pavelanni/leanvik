@@ -17,4 +17,6 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # Messages of the model, and arguments of its tool calls.
 serde_json = "1"
 # reqwest is built on it. "rt" is the runtime with one thread. The other features are for exec.
-tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt"] }
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt", "time"] }
+# Stops the process group of a command, without unsafe code of our own.
+rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
