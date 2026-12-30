@@ -339,11 +339,7 @@ impl Client {
         if let Some(key) = &self.api_key
             && key.len() >= MIN_SECRET_BYTES
         {
-            // In JSON, some characters have a backslash before them.
-            let escaped = json!(key).to_string();
-            message = message
-                .replace(escaped.trim_matches('"'), "[key]")
-                .replace(key, "[key]");
+            message = hide(&message.replace(key, "[key]"), key);
         }
         message.chars().take(MAX_ERROR_CHARS).collect()
     }
@@ -368,6 +364,41 @@ fn seconds(header: &HeaderValue) -> Option<Duration> {
     }
     // Only digits, so an error means that the number is too large.
     Some(Duration::from_secs(text.parse().unwrap_or(u64::MAX)))
+}
+
+/// Replaces the key also where it is escaped as in JSON. Each character can be written in several ways, for
+/// example `/`, `\/` or `\u002f`, so we compare one character after the other.
+fn hide(text: &str, key: &str) -> String {
+    let mut hidden = String::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        if let Some(after) = after_key(rest, key) {
+            hidden.push_str("[key]");
+            rest = after;
+        } else {
+            hidden.push(first);
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    hidden
+}
+
+/// Returns what comes after the key, if the text starts with it. A key has only ASCII characters, because it
+/// has to be in a header.
+fn after_key<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let mut rest = text;
+    for c in key.chars() {
+        let escaped = rest.strip_prefix('\\');
+        let after_code = escaped
+            .and_then(|rest| rest.strip_prefix('u'))
+            .and_then(|rest| rest.split_at_checked(4))
+            .filter(|(code, _)| u32::from_str_radix(code, 16) == Ok(c.into()))
+            .map(|(_, rest)| rest);
+        rest = after_code
+            .or_else(|| escaped?.strip_prefix(c))
+            .or_else(|| rest.strip_prefix(c))?;
+    }
+    Some(rest)
 }
 
 /// Finds the message in the body of an error: `error.message` if it is JSON in OpenAI's format, or else the
@@ -407,6 +438,21 @@ mod tests {
             .collect();
         assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
         assert_eq!(wait_before(u32::MAX, None), Some(MAX_WAIT));
+    }
+
+    #[test]
+    fn hides_the_key_in_every_form() {
+        let key = r#"a/b"c\d"#;
+        for text in [
+            r#"a/b"c\d"#,
+            r#"a\/b\"c\\d"#,
+            r"\u0061\u002F\u0062\u0022\u0063\u005c\u0064",
+        ] {
+            assert_eq!(hide(&format!("é {text} é"), key), "é [key] é", "{text}");
+        }
+        for text in [r"a/b", r"a\u002", r"a\u00é", r"\", "é"] {
+            assert_eq!(hide(text, key), text);
+        }
     }
 
     #[test]

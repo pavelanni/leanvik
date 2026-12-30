@@ -188,13 +188,14 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 		"status 200, only text":  {key, reply{body: `"wrong key ` + key + `"`}},
 		"escaped slash":          {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
 		"quote in the key":       {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "wrong key ab\"cd-1234567890"}`}},
+		"escaped, only text":     {`ab"/d-1234567890`, reply{status: 401, body: `wrong key ab\u0022\u002Fd-1234567890 and ab\"\/d-1234567890`}},
 		"space after the key":    {key + " ", openAIError(401, "wrong key '"+key+"'")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)
 			got := runWithKey(t, m.config(""), tt.key)
 			wantTaskError(t, got, "[key]")
-			if strings.Contains(got.stderr, "cd-1234567890") {
+			if strings.Contains(got.stderr, "d-1234567890") {
 				t.Errorf("stderr = %q, want it without the key", got.stderr)
 			}
 		})
