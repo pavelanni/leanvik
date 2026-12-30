@@ -200,4 +200,3 @@ The answers change behavior, so they go into `SPEC.md`, not here.
 | Question | Suggestion | Needed for |
 | --- | --- | --- |
 | Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | PR 6 |
-| How does the agent cut a result inside a character of several bytes? | Before the character, so that the text stays valid UTF-8 | PR 2 |

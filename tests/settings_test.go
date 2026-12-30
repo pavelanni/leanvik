@@ -141,6 +141,32 @@ func TestSettings_LimitOfZero(t *testing.T) {
 	}
 }
 
+func TestSettings_Workspace(t *testing.T) {
+	file := writeConfig(t, "")
+	for name, path := range map[string]string{
+		"empty":   "",
+		"missing": filepath.Join(filepath.Dir(file), "missing"),
+		"file":    file,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := runWithConfig(t, "workspace = \""+path+"\"\n"+minimalConfig)
+			wantUsageError(t, got, "workspace")
+			if path != "" && strings.Contains(got.stderr, path) {
+				t.Errorf("stderr = %q, want it without the value", got.stderr)
+			}
+		})
+	}
+}
+
+// The markers at the end of a result need some space.
+func TestSettings_SmallestResult(t *testing.T) {
+	got := runWithConfig(t, "max_result_bytes = 255\n"+minimalConfig)
+	wantUsageError(t, got, "max_result_bytes", "256")
+
+	m := newMockModel(t, textReply("42"))
+	wantAnswer(t, runWithConfig(t, m.config("max_result_bytes = 256\n")), "42\n")
+}
+
 func TestSettings_MCPServers(t *testing.T) {
 	const url = "url = \"http://localhost:9000/mcp\"\n"
 	tests := []struct{ name, server, want string }{
@@ -185,14 +211,12 @@ func TestSettings_UnknownTool(t *testing.T) {
 // instead of ignoring the setting. Each change that adds such a part removes its cases here.
 func TestSettings_NotSupportedYet(t *testing.T) {
 	tests := []struct{ key, config string }{
-		{"allowed_tools", "allowed_tools = [\"exec\", \"read_file\", \"write_file\"]\n" + minimalConfig},
-		{"allowed_tools", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
-		{"workspace", "workspace = \".\"\n" + minimalConfig},
+		{"exec", "allowed_tools = [\"write_file\", \"exec\"]\n" + minimalConfig},
+		{"read_file", "allowed_tools = [\"read_file\"]\n" + minimalConfig},
+		{"mcp", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
 		{"skills_dir", "skills_dir = \"skills\"\n" + minimalConfig},
-		{"max_steps", "max_steps = 1\n" + minimalConfig},
 		{"exec_timeout_seconds", "exec_timeout_seconds = 1\n" + minimalConfig},
 		{"mcp_timeout_seconds", "mcp_timeout_seconds = 1\n" + minimalConfig},
-		{"max_result_bytes", "max_result_bytes = 1024\n" + minimalConfig},
 		{"model.max_retries", minimalConfig + "max_retries = 0\n"},
 		{"mcp", minimalConfig + "[mcp.my-crm2]\nurl = \"http://localhost:9000/mcp\"\n"},
 		{"mcp", minimalConfig + "[mcp.crm]\ncommand = [\"crm\", \"--stdio\"]\n"},

@@ -1,6 +1,7 @@
 mod agent;
 mod config;
 mod model;
+mod tools;
 
 use std::ffi::OsString;
 use std::io::{Read, Write};

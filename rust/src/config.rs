@@ -73,13 +73,17 @@ impl Config {
             ("max_steps", u64::from(self.max_steps)),
             ("exec_timeout_seconds", self.exec_timeout_seconds),
             ("mcp_timeout_seconds", self.mcp_timeout_seconds),
-            ("max_result_bytes", self.max_result_bytes as u64),
             ("model.timeout_seconds", self.model.timeout_seconds),
         ];
         for (key, limit) in limits {
             if limit == 0 {
                 return Err(format!("{key} must be at least 1"));
             }
+        }
+        if self.max_result_bytes < MIN_RESULT_BYTES {
+            return Err(format!(
+                "max_result_bytes must be at least {MIN_RESULT_BYTES}"
+            ));
         }
         for (name, server) in &self.mcp {
             check_server(name, server)?;
@@ -165,19 +169,21 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
 /// one removes this list.
 const NOT_SUPPORTED_YET: &[&str] = &[
-    "allowed_tools",
-    "workspace",
     "skills_dir",
-    "max_steps",
     "exec_timeout_seconds",
     "mcp_timeout_seconds",
-    "max_result_bytes",
     "model.max_retries",
     "mcp",
 ];
 
+/// Built-in tools that don't exist yet.
+const TOOLS_NOT_SUPPORTED_YET: &[&str] = &["exec", "read_file"];
+
+/// The smallest limit for results. The markers at the end of a result need some of it.
+const MIN_RESULT_BYTES: usize = 256;
+
 /// Refuses settings that this version would have to ignore.
-fn check_supported(text: &str) -> Result<(), String> {
+fn check_supported(config: &Config, text: &str) -> Result<(), String> {
     // Config can't show whether a value was in the file or is a default, so look at the plain TOML.
     let table: toml::Table = toml::from_str(text).map_err(|error| describe(&error, text))?;
     let root = toml::Value::Table(table);
@@ -188,6 +194,11 @@ fn check_supported(text: &str) -> Result<(), String> {
             .try_fold(&root, |value, part| value.get(part));
         if value.is_some() {
             return Err(format!("{key} isn't supported yet"));
+        }
+    }
+    for tool in TOOLS_NOT_SUPPORTED_YET {
+        if config.allowed_tools.iter().any(|allowed| allowed == tool) {
+            return Err(format!("allowed_tools: {tool} isn't supported yet"));
         }
     }
     Ok(())
@@ -220,7 +231,7 @@ pub fn load(path: &Path) -> Result<Config, String> {
     let config = parse(&text).map_err(in_file)?;
     config.check().map_err(in_file)?;
     // Last, so that a wrong value is reported as wrong, and not as unsupported.
-    check_supported(&text).map_err(in_file)?;
+    check_supported(&config, &text).map_err(in_file)?;
     Ok(config)
 }
 

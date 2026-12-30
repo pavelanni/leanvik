@@ -2,6 +2,7 @@ package tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -183,6 +184,98 @@ func wantTaskError(t *testing.T, got result, parts ...string) {
 	for _, part := range parts {
 		if !strings.Contains(lines[len(lines)-1], part) {
 			t.Errorf("error line = %q, want it to contain %q", lines[len(lines)-1], part)
+		}
+	}
+}
+
+func toolReply(calls ...toolCall) reply { return answer("tool_calls", nil, calls...) }
+
+// messages returns the messages in a request.
+func (r request) messages(t *testing.T) []map[string]any {
+	t.Helper()
+	list, _ := r.body["messages"].([]any)
+	var messages []map[string]any
+	for _, item := range list {
+		message, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("messages = %v, want a list of objects", list)
+		}
+		messages = append(messages, message)
+	}
+	return messages
+}
+
+// toolResult is the result of one tool call, as the model gets it.
+type toolResult struct{ id, text string }
+
+// toolResults returns all tool results in a request, in the order of the messages.
+func toolResults(t *testing.T, r request) []toolResult {
+	t.Helper()
+	var results []toolResult
+	for _, message := range r.messages(t) {
+		if message["role"] == "tool" {
+			id, _ := message["tool_call_id"].(string)
+			text, _ := message["content"].(string)
+			results = append(results, toolResult{id, text})
+		}
+	}
+	return results
+}
+
+// toolNames returns the names of the tools that a request offers.
+func toolNames(t *testing.T, r request) []string {
+	t.Helper()
+	list, _ := r.body["tools"].([]any)
+	var names []string
+	for _, item := range list {
+		tool, _ := item.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		if tool["type"] != "function" || name == "" || function["description"] == "" || function["parameters"] == nil {
+			t.Errorf("tool = %v, want a complete function", item)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// args returns the arguments of a tool call as JSON.
+func args(values map[string]any) string {
+	text, err := json.Marshal(values)
+	if err != nil {
+		panic(err) // Only possible with a mistake in a test.
+	}
+	return string(text)
+}
+
+// workspaceConfig returns settings with this workspace and these allowed tools.
+func workspaceConfig(m *mockModel, dir string, tools ...string) string {
+	return m.config(fmt.Sprintf("workspace = %q\nallowed_tools = [\"%s\"]\n", dir, strings.Join(tools, `", "`)))
+}
+
+// callTool runs the agent with one tool call and returns the result that the model gets, and what the
+// agent printed. top has more settings.
+func callTool(t *testing.T, top, dir, tool, arguments string) (string, result) {
+	t.Helper()
+	m := newMockModel(t, toolReply(toolCall{"a", tool, arguments}), textReply("done"))
+	got := runWithConfig(t, top+workspaceConfig(m, dir, tool))
+	wantAnswer(t, got, "done\n")
+	results := toolResults(t, m.request(t, 1))
+	if len(results) != 1 || results[0].id != "a" {
+		t.Fatalf("results = %v, want one with the ID a", results)
+	}
+	return results[0].text, got
+}
+
+// wantFailedCall checks a tool result that is an error.
+func wantFailedCall(t *testing.T, text string, parts ...string) {
+	t.Helper()
+	if !strings.HasPrefix(text, "error: ") {
+		t.Errorf("result = %q, want an error", text)
+	}
+	for _, part := range parts {
+		if !strings.Contains(text, part) {
+			t.Errorf("result = %q, want it to contain %q", text, part)
 		}
 	}
 }

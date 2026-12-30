@@ -18,13 +18,48 @@ const MAX_ERROR_CHARS: usize = 1000;
 #[derive(Serialize)]
 #[serde(tag = "role", rename_all = "lowercase")]
 pub enum Message {
-    System { content: String },
-    User { content: String },
+    System {
+        content: String,
+    },
+    User {
+        content: String,
+    },
+    Assistant {
+        content: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        tool_calls: Vec<ToolCall>,
+    },
+    /// The result of one tool call.
+    Tool {
+        tool_call_id: String,
+        content: String,
+    },
+}
+
+/// A tool call, as the model sends it and as we send it back in the history.
+#[derive(Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type", default = "default_kind")]
+    pub kind: String,
+    pub function: FunctionCall,
+}
+
+fn default_kind() -> String {
+    "function".into()
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FunctionCall {
+    pub name: String,
+    /// JSON as text. The model writes it, so it can be broken.
+    pub arguments: String,
 }
 
 /// What the model answered.
 pub struct Answer {
     pub content: Option<String>,
+    pub tool_calls: Vec<ToolCall>,
     /// The model reached its output limit, so the answer isn't complete.
     pub cut_off: bool,
     pub usage: Usage,
@@ -53,6 +88,8 @@ struct Choice {
 #[derive(Deserialize)]
 struct ResponseMessage {
     content: Option<String>,
+    // An Option, because some servers send null instead of leaving it out.
+    tool_calls: Option<Vec<ToolCall>>,
 }
 
 /// The connection to one model.
@@ -96,15 +133,19 @@ impl Client {
         })
     }
 
-    /// Sends all messages and returns the model's answer.
-    pub async fn ask(&self, messages: &[Message]) -> Result<Answer, String> {
-        self.request(messages)
+    /// Sends all messages and the definitions of the tools, and returns the model's answer.
+    pub async fn ask(&self, messages: &[Message], tools: &[Value]) -> Result<Answer, String> {
+        self.request(messages, tools)
             .await
             .map_err(|message| format!("model server: {message}"))
     }
 
-    async fn request(&self, messages: &[Message]) -> Result<Answer, String> {
-        let body = json!({"model": self.model, "messages": messages});
+    async fn request(&self, messages: &[Message], tools: &[Value]) -> Result<Answer, String> {
+        let mut body = json!({"model": self.model, "messages": messages});
+        // Some servers refuse an empty list.
+        if !tools.is_empty() {
+            body["tools"] = tools.into();
+        }
         let response = self
             .http
             .post(&self.url)
@@ -127,6 +168,7 @@ impl Client {
             .ok_or("the answer has no choices")?;
         Ok(Answer {
             content: choice.message.content,
+            tool_calls: choice.message.tool_calls.unwrap_or_default(),
             cut_off: choice.finish_reason.as_deref() == Some("length"),
             usage: response.usage.unwrap_or_default(),
         })

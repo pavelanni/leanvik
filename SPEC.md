@@ -74,10 +74,11 @@ An unknown setting is an error, so that a typing mistake can't switch off a limi
 settings show only the names of keys, servers and tools, never other values from the file, because these
 could be secrets.
 
-Limits must be at least 1. Only the attempts after a temporary failure can be 0, which means no
-retries. The system prompt, the model's address and its name can't be empty, and only whitespace counts
-as empty. The model's address starts with `http://` or `https://`. It can't have a user, a password, a `?`
-or a `#`.
+Limits must be at least 1. There are two exceptions: the attempts after a temporary failure can be 0, which
+means no retries, and the largest tool result must be at least 256 bytes, because its markers need some
+space. The workspace must be an existing folder, and its path can't be empty. The system prompt, the model's
+address and its name can't be empty, and only whitespace counts as empty. The model's address starts with
+`http://` or `https://`. It can't have a user, a password, a `?` or a `#`.
 
 A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
 message that has the name. Most likely it is a typing mistake, and the model would miss a tool
@@ -149,6 +150,8 @@ names a variable that isn't set, that is an error in the settings.
 - `write_file` replaces an existing file and creates missing folders.
 - Two underscores separate server and tool, so an MCP tool can't have the name of a built-in tool.
 
+A result that is too large is cut before a character, never inside one, so it stays valid UTF-8.
+
 If a tool call fails, its result starts with `error:`. A command that ran and returned an exit code
 other than 0 isn't a failed call. Markers are lines of their own at the end of a result:
 
@@ -174,6 +177,8 @@ total steps=2 input_tokens=8210 output_tokens=342 seconds=6.20
 - Each tool call has its own line, so a step can have several lines or none.
 - `bytes` is the size of the result that the model gets. `status` is `error` if the result starts
   with `error:` because the call failed.
+- `tool` is the name that the model used. Each character that isn't visible ASCII becomes `?`, and so does
+  an empty name. Only the first 100 characters are shown.
 - The `total` line is always the last one, also with exit code 1. With exit code 2, there is only an
   `error:` line, because no task started.
 
@@ -199,7 +204,9 @@ Each rule is one test or more.
 - **R5 Several tool calls in one answer:** run all of them, in order, and return every result with
   its ID.
 - **R6 Bad tool calls:** invalid arguments or an unknown tool go back to the model as an error. The
-  agent doesn't stop.
+  agent doesn't stop. If the arguments aren't a JSON object, the agent sends `{}` in their place with the
+  next requests, because some servers refuse a history with broken arguments. The error has the start of
+  the original text.
 - **R7 Failed tools:** the model sees the error text and the exit code.
 - **R8 Allowed tools:** the model sees only allowed tools, and the agent refuses all others. This
   includes MCP tools.
