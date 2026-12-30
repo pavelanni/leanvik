@@ -97,7 +97,7 @@ Build it with `podman build -t my-leanvik .` and use `my-leanvik` in the command
 | An error with `401` or `403` | The key is missing or wrong. Check that you ran `export LLM_API_KEY` |
 | An error with `404` | Often `base_url` without `/v1`, or a wrong model name |
 | `error: stopped after 40 steps` | The task is too large, or the model goes in circles. Split the task, or raise `max_steps` |
-| `warning: skills/...` | This skill has a problem, and the line says which one |
+| `warning: /config/skills/...` | This skill has a problem, and the line says which one |
 
 ## Without a container
 
