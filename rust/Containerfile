@@ -1,0 +1,22 @@
+# The same version as in rust-toolchain.toml.
+FROM docker.io/library/rust:1.101.0-slim-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked
+
+FROM registry.access.redhat.com/ubi10/ubi-minimal:10.3
+LABEL org.opencontainers.image.title="Leanvik" \
+      org.opencontainers.image.description="A small AI agent for one task. A demo, not a product" \
+      org.opencontainers.image.source="https://github.com/pavelanni/leanvik" \
+      org.opencontainers.image.licenses="Apache-2.0"
+# catatonit is a small init process. It removes finished programs that a command left behind.
+# Group 0 can write to /work, because OpenShift starts containers with a random user in this group.
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 catatonit \
+    && microdnf clean all \
+    && install -d -o 1001 -g 0 -m 775 /work
+COPY --from=build /src/target/release/leanvik /usr/local/bin/
+# Otherwise /work is the home folder, and programs leave their own files there.
+ENV HOME=/tmp
+WORKDIR /work
+USER 1001
+ENTRYPOINT ["/usr/libexec/catatonit/catatonit", "--", "leanvik"]

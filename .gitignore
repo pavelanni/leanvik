@@ -5,3 +5,4 @@ docs/dev/
 
 # Build output
 /rust/target/
+/build/
