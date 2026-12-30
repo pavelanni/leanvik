@@ -56,7 +56,7 @@ func TestHarness_RunStopsAtTimeLimit(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := run(ctx, nil, "/bin/sh", "-c", "sleep 5 & sleep 5")
+	_, err := run(ctx, nil, nil, "/bin/sh", "-c", "sleep 5 & sleep 5")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want deadline exceeded", err)
 	}
@@ -69,7 +69,7 @@ func TestHarness_RunStopsAtTimeLimit(t *testing.T) {
 func TestHarness_RunReportsOpenOutput(t *testing.T) {
 	for _, script := range []string{"sleep 5 & exit 0", "sleep 5 & exit 2"} {
 		t.Run(script, func(t *testing.T) {
-			_, err := run(t.Context(), nil, "/bin/sh", "-c", script)
+			_, err := run(t.Context(), nil, nil, "/bin/sh", "-c", script)
 			if !errors.Is(err, errOutputOpen) {
 				t.Errorf("err = %v, want %v", err, errOutputOpen)
 			}
@@ -83,7 +83,7 @@ func TestHarness_RunLimitsOutput(t *testing.T) {
 	defer cancel()
 
 	script := fmt.Sprintf("head -c %d /dev/zero", maxOutput+1<<20)
-	_, err := run(ctx, nil, "/bin/sh", "-c", script)
+	_, err := run(ctx, nil, nil, "/bin/sh", "-c", script)
 	if !errors.Is(err, errOutputTooLarge) {
 		t.Errorf("err = %v, want %v", err, errOutputTooLarge)
 	}

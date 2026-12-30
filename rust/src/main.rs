@@ -1,10 +1,17 @@
+mod agent;
 mod config;
+mod model;
+mod tools;
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use agent::Agent;
+
+/// Exit code for a task that failed.
+const EXIT_FAILED: u8 = 1;
 /// Exit code for wrong usage or settings.
 const EXIT_USAGE: u8 = 2;
 
@@ -16,24 +23,57 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
+    let (mut agent, task) = match prepare() {
+        Ok(prepared) => prepared,
         Err(message) => {
-            // An error is always one line, also if a name in the message has a line break.
-            // Not eprintln, because it panics if nobody reads stderr any more.
-            let line = message.replace(['\n', '\r'], " ");
-            let _ = writeln!(std::io::stderr(), "error: {line}");
-            ExitCode::from(EXIT_USAGE)
+            print_error(&message);
+            return ExitCode::from(EXIT_USAGE);
         }
+    };
+    let result = run(&mut agent, task);
+    if let Err(message) = &result {
+        print_error(message);
+    }
+    agent.print_total();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(EXIT_FAILED),
     }
 }
 
-fn run() -> Result<(), String> {
+/// Reads and checks everything that the agent needs. An error means wrong usage or settings.
+fn prepare() -> Result<(Agent, String), String> {
     // args_os, because args panics if an argument isn't valid UTF-8.
     let args = parse_args(std::env::args_os().skip(1))?;
-    let _config = config::load(&args.config)?;
-    let _task = read_task(args.task)?;
-    Err("this version can't run tasks yet".into())
+    let config = config::load(&args.config)?;
+    let agent = Agent::new(config, std::env::var_os("LLM_API_KEY"))?;
+    // Last, so that wrong settings are reported without waiting for stdin.
+    let task = read_task(args.task)?;
+    Ok((agent, task))
+}
+
+/// Works on the task and prints the answer.
+fn run(agent: &mut Agent, task: String) -> Result<(), String> {
+    // One thread is enough, because the agent does one step after the other.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("starting the runtime: {error}"))?;
+    let answer = runtime.block_on(agent.run(task))?;
+
+    let end = if answer.ends_with('\n') { "" } else { "\n" };
+    let mut stdout = std::io::stdout();
+    write!(stdout, "{answer}{end}")
+        .and_then(|()| stdout.flush())
+        .map_err(|error| format!("printing the answer: {error}"))
+}
+
+/// Prints an error as one line. Parts of the message can come from others, so line breaks and other
+/// control characters, which could change the terminal, become spaces.
+fn print_error(message: &str) {
+    let line = message.replace(char::is_control, " ");
+    // Not eprintln, because it panics if nobody reads stderr any more.
+    let _ = writeln!(std::io::stderr(), "error: {line}");
 }
 
 /// Reads `--config <file>` and the task, in any order.

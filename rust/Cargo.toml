@@ -12,3 +12,9 @@ unsafe_code = "forbid"
 serde = { version = "1", features = ["derive"] }
 # Without the default features, because we only read TOML and never write it.
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
+# HTTP and TLS. Without the default features, because we need no HTTP/2 and no old character sets.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+# Messages of the model, and arguments of its tool calls.
+serde_json = "1"
+# reqwest is built on it. "rt" is the runtime with one thread.
+tokio = { version = "1.55", features = ["rt"] }

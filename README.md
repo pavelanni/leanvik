@@ -12,8 +12,9 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > secrets or data that you can't afford to lose or leak.
 
 **Status on 2026-12-30:** there is a [specification](SPEC.md) and the start of the first version, in
-Rust. The program reads and checks its settings, but it can't run tasks yet. The first working version
-will come without MCP, which follows after it.
+Rust. The agent can work on a task with the tools `read_file` and `write_file`. Commands (`exec`),
+retries after a failed request and skills are still missing. The first version to share will come without
+MCP, which follows after it.
 
 ## Why this project exists
 
@@ -78,6 +79,31 @@ It builds the program and runs the same checks as CI. The first run downloads th
 If you also have Rust from Homebrew, `~/.cargo/bin` must come first in your `PATH`. Otherwise the
 pinned version is ignored without a warning. `which cargo` shows which one you use.
 
+## Try it
+
+You need a model server with an OpenAI-compatible API. Write the settings to `agent.toml`:
+
+```toml
+system_prompt = "You are a careful office assistant."
+allowed_tools = ["read_file", "write_file"]
+workspace = "work"
+
+[model]
+base_url = "http://localhost:8000/v1"
+name = "my-model"
+```
+
+If your server needs a key, put it into the environment variable `LLM_API_KEY`, never into the file. Then
+create the folder `work` with a text file in it, and run:
+
+```bash
+make build
+rust/target/debug/leanvik --config agent.toml "Read notes.txt and write a summary to summary.md."
+```
+
+The [specification](SPEC.md#names-of-the-settings) has all settings. The agent refuses those that it doesn't
+support yet.
+
 ## Dependencies
 
 The Rust version uses few crates, and each one needs a reason:
@@ -86,6 +112,11 @@ The Rust version uses few crates, and each one needs a reason:
 | --- | --- |
 | `serde` | Turns the settings into Rust structs, and rejects unknown keys |
 | `toml` | Reads the format of the settings file |
+| `reqwest` | HTTP and TLS for the requests to the model |
+| `serde_json` | Messages and the arguments of tool calls |
+| `tokio` | The runtime that `reqwest` needs. We use it with one thread |
+
+These crates need others, about 90 in total on macOS. Most of them came with HTTP and TLS.
 
 ## License
 

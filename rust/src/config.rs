@@ -67,18 +67,23 @@ impl Config {
                 return Err(format!("{key} is empty"));
             }
         }
+        check_base_url(&self.model.base_url)?;
         // model.max_retries isn't here, because 0 is useful there: no retries.
         let limits = [
             ("max_steps", u64::from(self.max_steps)),
             ("exec_timeout_seconds", self.exec_timeout_seconds),
             ("mcp_timeout_seconds", self.mcp_timeout_seconds),
-            ("max_result_bytes", self.max_result_bytes as u64),
             ("model.timeout_seconds", self.model.timeout_seconds),
         ];
         for (key, limit) in limits {
             if limit == 0 {
                 return Err(format!("{key} must be at least 1"));
             }
+        }
+        if self.max_result_bytes < MIN_RESULT_BYTES {
+            return Err(format!(
+                "max_result_bytes must be at least {MIN_RESULT_BYTES}"
+            ));
         }
         for (name, server) in &self.mcp {
             check_server(name, server)?;
@@ -113,6 +118,25 @@ impl Config {
     }
 }
 
+/// Checks the form of the model's address. The error never shows it, because it could have a password.
+fn check_base_url(text: &str) -> Result<(), String> {
+    let problem = match reqwest::Url::parse(text) {
+        Err(error) => error.to_string(),
+        // "localhost:8000" is valid, but with the scheme "localhost".
+        Ok(url) if !matches!(url.scheme(), "http" | "https") => {
+            "it must start with http:// or https://".into()
+        }
+        Ok(url) if !url.username().is_empty() || url.password().is_some() => {
+            "it can't have a user or password".into()
+        }
+        Ok(url) if url.query().is_some() || url.fragment().is_some() => {
+            "it can't have a ? or #".into()
+        }
+        Ok(_) => return Ok(()),
+    };
+    Err(format!("model.base_url: {problem}"))
+}
+
 /// Checks one MCP server:
 ///
 /// - Its name has at least one character, and only ASCII letters, digits and hyphens.
@@ -143,22 +167,23 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 }
 
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
-/// one removes this list. The keys of the model aren't here, except the retries, because this version
-/// stops before it needs a model.
+/// one removes this list.
 const NOT_SUPPORTED_YET: &[&str] = &[
-    "allowed_tools",
-    "workspace",
     "skills_dir",
-    "max_steps",
     "exec_timeout_seconds",
     "mcp_timeout_seconds",
-    "max_result_bytes",
     "model.max_retries",
     "mcp",
 ];
 
+/// Built-in tools that don't exist yet.
+const TOOLS_NOT_SUPPORTED_YET: &[&str] = &["exec"];
+
+/// The smallest limit for results. The markers at the end of a result need some of it.
+const MIN_RESULT_BYTES: usize = 256;
+
 /// Refuses settings that this version would have to ignore.
-fn check_supported(text: &str) -> Result<(), String> {
+fn check_supported(config: &Config, text: &str) -> Result<(), String> {
     // Config can't show whether a value was in the file or is a default, so look at the plain TOML.
     let table: toml::Table = toml::from_str(text).map_err(|error| describe(&error, text))?;
     let root = toml::Value::Table(table);
@@ -169,6 +194,11 @@ fn check_supported(text: &str) -> Result<(), String> {
             .try_fold(&root, |value, part| value.get(part));
         if value.is_some() {
             return Err(format!("{key} isn't supported yet"));
+        }
+    }
+    for tool in TOOLS_NOT_SUPPORTED_YET {
+        if config.allowed_tools.iter().any(|allowed| allowed == tool) {
+            return Err(format!("allowed_tools: {tool} isn't supported yet"));
         }
     }
     Ok(())
@@ -201,7 +231,7 @@ pub fn load(path: &Path) -> Result<Config, String> {
     let config = parse(&text).map_err(in_file)?;
     config.check().map_err(in_file)?;
     // Last, so that a wrong value is reported as wrong, and not as unsupported.
-    check_supported(&text).map_err(in_file)?;
+    check_supported(&config, &text).map_err(in_file)?;
     Ok(config)
 }
 

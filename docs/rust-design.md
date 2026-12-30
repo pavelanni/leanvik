@@ -68,7 +68,7 @@ Each PR adds the tests for its rules before the code.
 | --- | --- | --- | --- |
 | 0 | Toolchain, CI, Go test setup | None | Cargo project |
 | 1 | Command line and settings | None, see "Settings" in the specification | `Result`, `serde` |
-| 2 | Model, loop, `read_file` and `write_file` | R4 to R10, R14, R15 | `async`, enums, paths, UTF-8 |
+| 2 | Model, loop, `read_file` and `write_file` | R4 to R10, R14, R15. R7 without the exit code, R8 without MCP | `async`, enums, paths, UTF-8 |
 | 3 | `exec` | R7, R9, R11, R12, R13 | Processes, pipes, `select!`, signals |
 | 4 | Retries, cut-off answers, skills | R1, R2, R3, R15, R18 to R22 | Error types, parsing |
 | 5 | Container image, instructions, an example task | None | Release builds |
@@ -175,6 +175,9 @@ Not used **(proposed)**:
 - **`anyhow` and `thiserror`:** we write our error types by hand, because they are a good
   exercise and show how errors work in Rust.
 
+`reqwest` reads the certificates of the system when the agent starts, also for an address with `http://`. So
+the container image in PR 5 needs the package `ca-certificates`.
+
 Two choices wait for their PR. Stopping a process group needs a system call, and our own code has no
 `unsafe`, so PR 3 needs a small crate such as `nix` or `rustix`. PR 4 decides how to parse the
 header of a skill, with a YAML crate or by hand.
@@ -200,4 +203,3 @@ The answers change behavior, so they go into `SPEC.md`, not here.
 | Question | Suggestion | Needed for |
 | --- | --- | --- |
 | Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | PR 6 |
-| How does the agent cut a result inside a character of several bytes? | Before the character, so that the text stays valid UTF-8 | PR 2 |
