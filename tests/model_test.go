@@ -258,12 +258,6 @@ func TestR04_EmptyAnswer(t *testing.T) {
 	}
 }
 
-// Until the agent can continue a cut-off answer, it must not show one as if it were complete.
-func TestR02_CutOffAnswerIsAnError(t *testing.T) {
-	m := newMockModel(t, answer("length", "The answer is"))
-	wantTaskError(t, runWithConfig(t, m.config("")), "cut off")
-}
-
 func TestR10_ContextFull(t *testing.T) {
 	const message = "maximum context length is 8192 tokens"
 	m := newMockModel(t, openAIError(400, message))

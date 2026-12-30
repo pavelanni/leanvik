@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -148,6 +149,18 @@ func answer(finish string, content any, calls ...toolCall) reply {
 		panic(err) // Only possible with a mistake in this function.
 	}
 	return reply{body: string(body)}
+}
+
+// with adds fields to the message of an answer.
+func (r reply) with(fields map[string]any) reply {
+	var body map[string]any
+	if err := json.Unmarshal([]byte(r.body), &body); err != nil {
+		panic(err) // Only possible with a mistake in a test.
+	}
+	message := body["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
+	maps.Copy(message, fields)
+	r.body = args(body)
+	return r
 }
 
 func textReply(text string) reply { return answer("stop", text) }

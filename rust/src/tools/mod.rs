@@ -79,6 +79,22 @@ impl Tools {
         }
     }
 
+    /// The result of a call that doesn't run, because the model reached its output limit while it wrote the
+    /// answer.
+    pub fn cut_off(&self, name: &str) -> ToolResult {
+        let mut text = "error: this call didn't run, because your answer was cut off at the output limit. Try again with a shorter call.".to_string();
+        // write_file replaces the file, so without exec there is no way to add to it.
+        if name == "write_file" && self.is_allowed("exec") {
+            text.push_str(
+                " For a large file, write a first part, then add the rest in smaller steps with exec.",
+            );
+        }
+        ToolResult {
+            text: limit(text, self.max_result_bytes),
+            failed: true,
+        }
+    }
+
     async fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
         // The model can ask for a tool that we didn't offer, so check it again here.
         if !self.is_allowed(name) {

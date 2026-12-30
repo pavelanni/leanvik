@@ -192,7 +192,8 @@ total steps=2 input_tokens=8210 output_tokens=342 seconds=6.20
   to continue a cut-off text does.
 - Each tool call has its own line, so a step can have several lines or none.
 - `bytes` is the size of the result that the model gets. `status` is `error` if the result starts
-  with `error:` because the call failed.
+  with `error:` because the call failed. A call that didn't run because the answer was cut off has a line
+  too.
 - `tool` is the name that the model used. Each character that isn't visible ASCII becomes `?`, and so does
   an empty name. Only the first 100 characters are shown.
 - A `warning:` line is a problem that doesn't stop the task. There is one before each wait for a new attempt,
@@ -220,10 +221,17 @@ Each rule is one test or more.
 - **R2 Cut-off answers:** if the model reached its output limit, never run a half-written tool call.
   Run no tool call of that answer, and return an error for each one, so that the model can try again
   with a shorter call. Ask the model to continue a cut-off text, and keep the part that is already
-  there. Both count as steps.
-- **R3 Reasoning:** if the server returned the model's reasoning, send it back within the task.
+  there. Both count as steps. Details:
+  - The agent joins the parts of a text without changing them.
+  - An answer with text and tool calls counts as a tool call. The final answer never has text from before a
+    tool call.
+  - A cut-off answer without text and without tool calls is an error.
+- **R3 Reasoning:** if the server returned the model's reasoning, send it back within the task. It can be
+  in the fields `reasoning_content`, `reasoning` and `reasoning_details`. The agent returns them unchanged,
+  under the same name. They never count as text.
 - **R4 Empty answers:** an answer without text and without tool calls is an error, not a result. Only
-  whitespace counts as no text.
+  whitespace counts as no text. If the server stopped an answer with a content filter, that is an error too,
+  also if there is a text or a tool call.
 
 ### Loop and tools
 

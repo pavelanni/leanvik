@@ -8,7 +8,7 @@ use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{config, output};
 
@@ -24,6 +24,10 @@ const MAX_WAIT: Duration = Duration::from_secs(30);
 /// The longest wait that a server can ask for.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(120);
 
+/// The fields that servers use for the model's reasoning. There is no standard. The last one is a list, and
+/// some models check it.
+const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_details"];
+
 /// One message of the conversation. The variant becomes the field `role`.
 #[derive(Serialize)]
 #[serde(tag = "role", rename_all = "lowercase")]
@@ -36,6 +40,9 @@ pub enum Message {
     },
     Assistant {
         content: Option<String>,
+        /// The same fields as in `Answer`. "flatten" puts them next to the others.
+        #[serde(flatten)]
+        reasoning: Map<String, Value>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         tool_calls: Vec<ToolCall>,
     },
@@ -63,12 +70,23 @@ pub struct FunctionCall {
     pub arguments: String,
 }
 
+/// Why an answer ended.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Finish {
+    Complete,
+    /// The model reached its output limit.
+    CutOff,
+    /// The server stopped the answer because of its content.
+    Filtered,
+}
+
 /// What the model answered.
 pub struct Answer {
     pub content: Option<String>,
     pub tool_calls: Vec<ToolCall>,
-    /// The model reached its output limit, so the answer isn't complete.
-    pub cut_off: bool,
+    /// What the server returned about the model's reasoning, under the names that it used.
+    pub reasoning: Map<String, Value>,
+    pub finish: Finish,
     pub usage: Usage,
 }
 
@@ -98,6 +116,9 @@ struct ResponseMessage {
     content: Option<String>,
     // An Option, because some servers send null instead of leaving it out.
     tool_calls: Option<Vec<ResponseToolCall>>,
+    /// All other fields. We look for the reasoning here.
+    #[serde(flatten)]
+    other: Map<String, Value>,
 }
 #[derive(Deserialize)]
 struct ResponseToolCall {
@@ -275,12 +296,18 @@ impl Client {
         }
         let response: Response = serde_json::from_value(json)
             .map_err(|error| format!("the answer has the wrong format: {error}"))?;
-        let choice = response
+        let mut choice = response
             .choices
             .into_iter()
             .next()
             .ok_or("the answer has no choices")?;
+        let reasoning = REASONING_FIELDS
+            .into_iter()
+            .filter_map(|name| Some((name.to_string(), choice.message.other.remove(name)?)))
+            .filter(|(_, value)| !value.is_null())
+            .collect();
         Ok(Answer {
+            reasoning,
             content: choice.message.content,
             tool_calls: choice
                 .message
@@ -291,7 +318,11 @@ impl Client {
                 // The number of messages grows with each step, so the ID is unique in the task.
                 .map(|(index, call)| call.complete(format!("call_{messages}_{index}")))
                 .collect(),
-            cut_off: choice.finish_reason.as_deref() == Some("length"),
+            finish: match choice.finish_reason.as_deref() {
+                Some("length") => Finish::CutOff,
+                Some("content_filter") => Finish::Filtered,
+                _ => Finish::Complete,
+            },
             usage: Usage {
                 prompt_tokens: response.usage["prompt_tokens"].as_u64().unwrap_or(0),
                 completion_tokens: response.usage["completion_tokens"].as_u64().unwrap_or(0),
