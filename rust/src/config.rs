@@ -170,20 +170,16 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 /// one removes this list.
 const NOT_SUPPORTED_YET: &[&str] = &[
     "skills_dir",
-    "exec_timeout_seconds",
     "mcp_timeout_seconds",
     "model.max_retries",
     "mcp",
 ];
 
-/// Built-in tools that don't exist yet.
-const TOOLS_NOT_SUPPORTED_YET: &[&str] = &["exec"];
-
 /// The smallest limit for results. The markers at the end of a result need some of it.
 const MIN_RESULT_BYTES: usize = 256;
 
 /// Refuses settings that this version would have to ignore.
-fn check_supported(config: &Config, text: &str) -> Result<(), String> {
+fn check_supported(text: &str) -> Result<(), String> {
     // Config can't show whether a value was in the file or is a default, so look at the plain TOML.
     let table: toml::Table = toml::from_str(text).map_err(|error| describe(&error, text))?;
     let root = toml::Value::Table(table);
@@ -194,11 +190,6 @@ fn check_supported(config: &Config, text: &str) -> Result<(), String> {
             .try_fold(&root, |value, part| value.get(part));
         if value.is_some() {
             return Err(format!("{key} isn't supported yet"));
-        }
-    }
-    for tool in TOOLS_NOT_SUPPORTED_YET {
-        if config.allowed_tools.iter().any(|allowed| allowed == tool) {
-            return Err(format!("allowed_tools: {tool} isn't supported yet"));
         }
     }
     Ok(())
@@ -231,7 +222,7 @@ pub fn load(path: &Path) -> Result<Config, String> {
     let config = parse(&text).map_err(in_file)?;
     config.check().map_err(in_file)?;
     // Last, so that a wrong value is reported as wrong, and not as unsupported.
-    check_supported(&config, &text).map_err(in_file)?;
+    check_supported(&text).map_err(in_file)?;
     Ok(config)
 }
 

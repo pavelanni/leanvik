@@ -1,8 +1,10 @@
 //! The tools of the agent: which ones the model can use, and how it calls them.
 
+mod exec;
 mod files;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -26,6 +28,7 @@ pub struct Tools {
     /// The canonical path: absolute and without symbolic links.
     workspace: PathBuf,
     max_result_bytes: usize,
+    exec_timeout: Duration,
 }
 
 impl Tools {
@@ -41,13 +44,15 @@ impl Tools {
             allowed: config.allowed_tools.clone(),
             workspace,
             max_result_bytes: config.max_result_bytes,
+            exec_timeout: Duration::from_secs(config.exec_timeout_seconds),
         })
     }
 
     /// Describes the allowed tools for the model.
     pub fn definitions(&self) -> Vec<Value> {
+        let exec = exec::definition(self.exec_timeout);
         let mut definitions = Vec::new();
-        for (name, description, parameters) in files::definitions() {
+        for (name, description, parameters) in [exec].into_iter().chain(files::definitions()) {
             if self.is_allowed(name) {
                 definitions.push(json!({
                     "type": "function",
@@ -63,8 +68,8 @@ impl Tools {
     }
 
     /// Runs one tool call. Everything that goes wrong becomes a result, so that the model can react.
-    pub fn run(&self, name: &str, arguments: &str) -> ToolResult {
-        let (text, failed) = match self.call(name, arguments) {
+    pub async fn run(&self, name: &str, arguments: &str) -> ToolResult {
+        let (text, failed) = match self.call(name, arguments).await {
             Ok(text) => (text, false),
             Err(message) => (format!("error: {message}"), true),
         };
@@ -74,7 +79,7 @@ impl Tools {
         }
     }
 
-    fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
+    async fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
         // The model can ask for a tool that we didn't offer, so check it again here.
         if !self.is_allowed(name) {
             let allowed = match self.allowed.join(", ") {
@@ -86,6 +91,7 @@ impl Tools {
             ));
         }
         match name {
+            "exec" => exec::exec(&self.workspace, parse(arguments)?, self.max_result_bytes).await,
             "read_file" => {
                 files::read_file(&self.workspace, parse(arguments)?, self.max_result_bytes)
             }

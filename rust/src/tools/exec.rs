@@ -1,0 +1,177 @@
+//! The tool that runs shell commands.
+
+use std::os::fd::OwnedFd;
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+use tokio::net::unix::pipe::Receiver;
+use tokio::process::{Child, Command};
+
+use super::TRUNCATED;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecArgs {
+    command: String,
+}
+
+/// The name, the description and the JSON schema of the arguments.
+pub fn definition(limit: Duration) -> (&'static str, String, Value) {
+    let description = format!(
+        "Run a shell command with sh -c in the workspace. Returns stdout and stderr together, then the exit code. \
+         The command gets no input. It is stopped after {} seconds, and programs in the background are stopped \
+         when the command ends. Only the start of a large output is kept.",
+        limit.as_secs()
+    );
+    let parameters = json!({
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "description": "The command, for example: grep -n total *.txt | head"},
+        },
+        "required": ["command"],
+        "additionalProperties": false,
+    });
+    ("exec", description, parameters)
+}
+
+/// Runs a command and returns its output with the markers, at most `max` bytes. A command that fails is a
+/// result too. An error means that it didn't start.
+pub async fn exec(workspace: &Path, args: ExecArgs, max: usize) -> Result<String, String> {
+    let (mut child, mut pipe) = start(workspace, &args.command)
+        .map_err(|error| format!("starting the command: {error}"))?;
+    let mut output = Output::new(max);
+
+    let status = tokio::select! {
+        status = child.wait() => status.map_err(|error| format!("waiting for the command: {error}"))?,
+        // Read at the same time, because a command waits while the pipe is full. The output can end before
+        // the command, so this branch never ends the select.
+        () = async {
+            output.read_from(&mut pipe).await;
+            std::future::pending().await
+        } => unreachable!("the branch never ends"),
+    };
+    // What the command wrote just before its end is still in the pipe.
+    output.read_from(&mut pipe).await;
+    Ok(output.into_result(&format!("[exit code: {}]", exit_code(status))))
+}
+
+/// Starts the shell. Returns it with the reading end of one pipe for stdout and stderr, so that both stay in
+/// order.
+fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Receiver)> {
+    let (reader, writer) = std::io::pipe()?;
+    let pipe = Receiver::from_owned_fd(OwnedFd::from(reader))?;
+    // This statement also drops the Command with our copies of the writing end. As long as we have one, the
+    // pipe never ends.
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(workspace)
+        .env_remove("LLM_API_KEY")
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    Ok((child, pipe))
+}
+
+/// The exit code as shells show it: 128 plus the number of the signal, if one ended the command.
+fn exit_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// The output of a command. Only its first `max` bytes are in memory.
+struct Output {
+    kept: Vec<u8>,
+    max: usize,
+    /// There were more bytes than we kept.
+    more: bool,
+}
+
+impl Output {
+    fn new(max: usize) -> Output {
+        Output {
+            kept: Vec::new(),
+            max,
+            more: false,
+        }
+    }
+
+    /// Reads until the end of the pipe. What doesn't fit is thrown away, so that the command can go on.
+    async fn read_from(&mut self, pipe: &mut Receiver) {
+        let mut buffer = [0; 8192];
+        // An error is unlikely with a pipe. It also means that nothing more comes.
+        while let Ok(size @ 1..) = pipe.read(&mut buffer).await {
+            let room = self.max - self.kept.len();
+            self.kept.extend_from_slice(&buffer[..size.min(room)]);
+            self.more |= size > room;
+        }
+    }
+
+    /// Returns the output with the markers as the last lines, at most `max` bytes together.
+    fn into_result(self, marker: &str) -> String {
+        // First replace what isn't UTF-8, because the replacement is larger than one byte.
+        let mut text = String::from_utf8_lossy(&self.kept).into_owned();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if self.more || text.len() + marker.len() > self.max {
+            let end = format!("{TRUNCATED}\n");
+            let room = self.max.saturating_sub(1 + end.len() + marker.len());
+            text.truncate(text.floor_char_boundary(room));
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&end);
+        }
+        text + marker
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MARKER: &str = "[exit code: 0]";
+
+    fn result(text: &[u8], more: bool) -> String {
+        let output = Output {
+            kept: text.to_vec(),
+            max: 40,
+            more,
+        };
+        output.into_result(MARKER)
+    }
+
+    #[test]
+    fn result_keeps_what_fits() {
+        // 25 bytes, a line break and the marker with 14 bytes.
+        let text = "a".repeat(25);
+        assert_eq!(result(text.as_bytes(), false), format!("{text}\n{MARKER}"));
+    }
+
+    #[test]
+    fn result_counts_the_markers() {
+        let cut = format!("{}\n[truncated]\n{MARKER}", "a".repeat(13));
+        assert_eq!(cut.len(), 40);
+        assert_eq!(result("a".repeat(26).as_bytes(), false), cut);
+    }
+
+    #[test]
+    fn result_says_that_more_came() {
+        assert_eq!(result(b"abc", true), format!("abc\n[truncated]\n{MARKER}"));
+    }
+
+    #[test]
+    fn result_counts_replaced_bytes() {
+        // Each byte becomes a character of 3 bytes.
+        let cut = format!("{}\n[truncated]\n{MARKER}", "\u{FFFD}".repeat(4));
+        assert_eq!(result(&[0xFF; 20], false), cut);
+    }
+}

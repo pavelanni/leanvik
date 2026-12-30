@@ -1,0 +1,135 @@
+package tests
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// execCommand runs the agent with one call of exec in a new workspace. It returns the result that the
+// model gets, and what the agent printed. top has more settings.
+func execCommand(t *testing.T, top, command string) (string, result) {
+	t.Helper()
+	return callTool(t, top, t.TempDir(), "exec", args(map[string]any{"command": command}))
+}
+
+func TestR07_ExecReturnsOutputAndExitCode(t *testing.T) {
+	tests := []struct{ name, command, want string }{
+		{"both outputs in order", "echo out; echo err >&2; echo end", "out\nerr\nend\n[exit code: 0]"},
+		{"exit code", "echo no >&2; exit 3", "no\n[exit code: 3]"},
+		{"no output", "true", "[exit code: 0]"},
+		{"no line break at the end", "printf abc", "abc\n[exit code: 0]"},
+		{"ended by a signal", "kill -9 $$", "[exit code: 137]"},
+		{"not UTF-8", `printf 'a\377b'`, "a\uFFFDb\n[exit code: 0]"},
+		{"empty stdin", "cat; echo end", "end\n[exit code: 0]"},
+		{"output closed early", "exec >&- 2>&-; sleep 1; exit 4", "[exit code: 4]"},
+		// The agent ignores SIGPIPE. If yes did the same, it would print an error or never end.
+		{"broken pipe", "yes | head -n 1", "y\n[exit code: 0]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			text, got := execCommand(t, "", tt.command)
+			if text != tt.want {
+				t.Errorf("result = %q, want %q", text, tt.want)
+			}
+			lines, _ := stderrLines(t, got)
+			if len(lines) != 1 || !strings.HasSuffix(lines[0], " status=ok") {
+				t.Errorf("lines on stderr = %q, want one with status=ok", lines)
+			}
+		})
+	}
+}
+
+func TestR07_ExecRunsInWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := callTool(t, "", dir, "exec", args(map[string]any{"command": "cat note.txt; echo new > made.txt"}))
+	if want := "hello\n[exit code: 0]"; text != want {
+		t.Errorf("result = %q, want %q", text, want)
+	}
+	if made, err := os.ReadFile(filepath.Join(dir, "made.txt")); err != nil || string(made) != "new\n" {
+		t.Errorf("made.txt = %q, %v, want new", made, err)
+	}
+}
+
+func TestR06_ExecRefusesBadCalls(t *testing.T) {
+	for name, arguments := range map[string]string{
+		"no command":       `{}`,
+		"wrong type":       `{"command": 1}`,
+		"unknown argument": `{"command": "true", "timeout": 5}`,
+		"NUL character":    `{"command": "echo a\u0000b"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			text, _ := callTool(t, "", t.TempDir(), "exec", arguments)
+			wantFailedCall(t, text)
+			if strings.Contains(text, "supported yet") {
+				t.Errorf("result = %q, want an error about the arguments", text)
+			}
+		})
+	}
+}
+
+func TestR08_ExecOnlyIfAllowed(t *testing.T) {
+	dir := t.TempDir()
+	call := toolCall{"a", "exec", args(map[string]any{"command": "touch made.txt"})}
+	m := newMockModel(t, toolReply(call), textReply("done"))
+	wantAnswer(t, runWithConfig(t, workspaceConfig(m, dir, "read_file")), "done\n")
+	wantFailedCall(t, toolResults(t, m.request(t, 1))[0].text, "exec", "allowed")
+	if _, err := os.Stat(filepath.Join(dir, "made.txt")); !os.IsNotExist(err) {
+		t.Errorf("made.txt: %v, want no such file", err)
+	}
+}
+
+func TestR09_ExecCutsLargeOutput(t *testing.T) {
+	for _, char := range []string{"a", "é"} {
+		t.Run(char, func(t *testing.T) {
+			// One "x" first, so that the limit can be in the middle of an "é".
+			command := "printf x; for i in 1 2 3 4 5 6 7 8 9 10; do printf " + strings.Repeat(char, 50) + "; done; exit 3"
+			text, _ := execCommand(t, "max_result_bytes = 256\n", command)
+			end := char + "\n[truncated]\n[exit code: 3]"
+			if len(text) > 256 || len(text) < 250 {
+				t.Errorf("the result has %d bytes, want almost 256 and not more", len(text))
+			}
+			if !strings.HasPrefix(text, "x"+char+char) || !strings.HasSuffix(text, end) {
+				t.Errorf("result = %q, want the start of the output and %q at the end", text, end)
+			}
+			if !utf8.ValidString(text) || strings.Contains(text, "\uFFFD") {
+				t.Errorf("result = %q, want no character that is cut", text)
+			}
+		})
+	}
+}
+
+func TestR11_ExecLimitsMemory(t *testing.T) {
+	text, got := execCommand(t, "", "head -c 300000000 /dev/zero")
+	if end := "\n[truncated]\n[exit code: 0]"; !strings.HasSuffix(text, end) {
+		t.Errorf("the result ends with %q, want %q", text[max(0, len(text)-40):], end)
+	}
+	if got.maxRSS == 0 || got.maxRSS > 64<<20 {
+		t.Errorf("the agent used %d MiB, want less than 64", got.maxRSS>>20)
+	}
+}
+
+func TestR13_ExecHidesAPIKey(t *testing.T) {
+	const key = "secret-key-123"
+	m := newMockModel(t, toolReply(toolCall{"a", "exec", `{"command": "env"}`}), textReply("done"))
+	config := writeConfig(t, workspaceConfig(m, t.TempDir(), "exec"))
+	got := runAgentWith(t, "", []string{"LLM_API_KEY=" + key, "VISIBLE=yes"}, "--config", config, "question")
+	wantAnswer(t, got, "done\n")
+
+	text := toolResults(t, m.request(t, 1))[0].text
+	if !strings.Contains(text, "VISIBLE=yes\n") {
+		t.Errorf("result = %q, want the other variables", text)
+	}
+	if strings.Contains(text, "LLM_API_KEY") || strings.Contains(text, key) {
+		t.Error("the command got the API key")
+	}
+	if header := m.request(t, 1).header.Get("Authorization"); header != "Bearer "+key {
+		t.Errorf("Authorization = %q, want the key", header)
+	}
+}

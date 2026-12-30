@@ -30,11 +30,11 @@ pub struct WriteArgs {
 }
 
 /// The name, the description and the JSON schema of the arguments, for each tool in this file.
-pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
+pub fn definitions() -> Vec<(&'static str, String, Value)> {
     vec![
         (
             "read_file",
-            "Read a text file in the workspace. Large files come in pages: the last line of a result says how to get the next page.",
+            "Read a text file in the workspace. Large files come in pages: the last line of a result says how to get the next page.".into(),
             json!({
                 "type": "object",
                 "properties": {
@@ -48,7 +48,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "write_file",
-            "Write a text file in the workspace. Replaces an existing file and creates missing folders.",
+            "Write a text file in the workspace. Replaces an existing file and creates missing folders.".into(),
             json!({
                 "type": "object",
                 "properties": {
