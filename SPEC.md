@@ -344,6 +344,9 @@ It tests the specification: where two versions behave differently, the text wasn
 | MCP | Official SDK | None | JSON-RPC package, no MCP found |
 | Setup | Minutes | Compiler builds in 4 to 6 hours on 12 cores | An install script |
 
+**Update from 2026-12-30, also only read:** since v0.0.27, Blood includes an MCP client for stdio and
+Streamable HTTP, in `pkg/mcp`. In v0.0.25, there was only the server side, which the table missed.
+
 - **Blood** could probably implement everything here, but the code may break with each release.
 - **Rattle** can't yet, without writing HTTP, JSON and process handling first. A small part fits it
   better, for example a proof that file access stays inside the workspace (R15).

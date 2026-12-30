@@ -20,7 +20,7 @@ with their team. We keep the original plan readable and mark what changed:
 | Explaining the code | Nothing is merged that the person can't explain | Paused until the exercises are back. The person checks the behavior and the decisions, and a second AI agent reviews each PR |
 | Size of a PR | At most about 200 lines of Rust | No fixed limit, one topic per PR |
 | MCP | PRs 8 and 9 | Not in the first version, but the next step after it |
-| Blood | After all of Rust | Starts after the first version in Rust |
+| Blood | After all of Rust | Starts after the first version in Rust. MCP is part of its plan too, see below |
 
 What didn't change: tests before code, and all safety rules, because people will run this version with
 `exec`.
@@ -76,8 +76,18 @@ Each PR adds the tests for its rules before the code.
 | 6 | MCP over stdio and HTTP | R8, R9, R13, R16, R17 | Using an `async` library, traits |
 | 7 | Benchmark image | None | None |
 
-The first plan had 12 smaller PRs. Its version is in the history of this file. The work on Blood starts
-after PR 5, with a short trial: one HTTPS request, JSON, and stopping a process group.
+The first plan had 12 smaller PRs. Its version is in the history of this file.
+
+**Blood** starts after PR 5, in this order:
+
+1. **A short trial:** an HTTP request to a model server, JSON, stopping a process group, and one call to
+   an MCP server with Blood's own package `pkg/mcp`.
+2. **The same scope as the first version in Rust,** checked by the same Go tests.
+3. **MCP over stdio and HTTP,** with the tests from PR 6.
+
+Blood changes daily, so we pin one release, v0.0.28 or later, and update it only on purpose. The trial
+also has to answer whether its HTTP client can reach a model server without TLS in a private network.
+For MCP over HTTP, its default settings allow only HTTPS to public addresses and HTTP to `127.0.0.1`.
 
 **Settings of later parts (proposed):** PR 1 knows all keys of the specification. If a setting needs
 a part that doesn't exist yet, such as `mcp` before PR 6, the agent stops with exit code 2. It never
