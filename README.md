@@ -11,8 +11,9 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > and it follows the text of its skills. Use only skills that you trust, and don't give it access to
 > secrets or data that you can't afford to lose or leak.
 
-**Status on 2026-12-28:** there is a [specification](SPEC.md) and the setup for the first version, in
-Rust. The program builds, but it can't run tasks yet.
+**Status on 2026-12-30:** there is a [specification](SPEC.md) and the start of the first version, in
+Rust. The program reads and checks its settings, but it can't run tasks yet. The first working version
+will come without MCP, which follows after it.
 
 ## Why this project exists
 
@@ -58,6 +59,9 @@ audit logs. If you need a lean runtime for more than a demo, look at Tarvik firs
   languages.
 - **The process is part of the demo:** we record the prompts, the mistakes, the decisions that a
   person had to make, the time and the tokens.
+- **Mostly written by an AI agent, for now:** the plan was that a person writes a part of each step and
+  can explain all code. We [paused this](docs/rust-design.md#change-of-plan) to have a first version
+  sooner. A person still checks the behavior and makes the decisions.
 
 ## Build and test
 
@@ -73,6 +77,15 @@ It builds the program and runs the same checks as CI. The first run downloads th
 
 If you also have Rust from Homebrew, `~/.cargo/bin` must come first in your `PATH`. Otherwise the
 pinned version is ignored without a warning. `which cargo` shows which one you use.
+
+## Dependencies
+
+The Rust version uses few crates, and each one needs a reason:
+
+| Crate | Why |
+| --- | --- |
+| `serde` | Turns the settings into Rust structs, and rejects unknown keys |
+| `toml` | Reads the format of the settings file |
 
 ## License
 

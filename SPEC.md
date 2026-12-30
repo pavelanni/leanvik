@@ -21,6 +21,13 @@ leanvik --config agent.toml "Answer this question..."
 
 It works on one task and exits. With `-` as the task, it reads the task from stdin.
 
+- `--config` is required, exactly once, before or after the task. The form `--config=agent.toml` isn't
+  supported.
+- A task that starts with a hyphen is wrong usage, so that a mistyped option doesn't become a task.
+  Such a task can still come from stdin.
+- An empty task is wrong usage, also from stdin. A task with only whitespace counts as empty. Other
+  tasks aren't changed.
+
 | Output | Content |
 | --- | --- |
 | stdout | Only the final answer |
@@ -60,7 +67,13 @@ the file or the command line.
 | Time limit of a request to the model | 300 seconds |
 | Attempts after a temporary failure | 5 |
 
-An unknown setting is an error, so that a typing mistake can't switch off a limit.
+An unknown setting is an error, so that a typing mistake can't switch off a limit. Errors about the
+settings show only the names of keys, servers and tools, never other values from the file, because these
+could be secrets.
+
+Limits must be at least 1. Only the attempts after a temporary failure can be 0, which means no
+retries. The system prompt, the model's address and its name can't be empty, and only whitespace counts
+as empty.
 
 A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
 message that has the name. Most likely it is a typing mistake, and the model would miss a tool
@@ -93,7 +106,8 @@ The defaults are under [Settings](#settings). Relative paths start at the curren
 | `mcp.<server>.command` | List of texts | Program and arguments of an MCP server with stdio |
 | `mcp.<server>.token_env` | Text | Name of the environment variable with the token of this server |
 
-Each MCP server has either `url` or `command`. Its name has only letters, digits and hyphens.
+Each MCP server has either `url` or `command`, and it can't be empty. The server's name has only ASCII
+letters, digits and hyphens.
 
 ```toml
 system_prompt = "You answer questions about contracts."
@@ -285,6 +299,12 @@ The process is half of the story, so we record it.
    tokens.
 5. The first benchmark run is published as it is, also if it fails.
 
+**Changed on 2026-12-30:** to have a first working version early in January 2027, the exercises, the
+size limit for PRs and the rule about explaining the code are paused. MCP comes right after the first
+version, and the work on Blood starts then too. See the
+[change of plan](docs/rust-design.md#change-of-plan). The list below is the original idea, and we want
+to come back to it.
+
 **The person who reviews the code is learning Rust.** So the project is also a course:
 
 - **Simple Rust first:** no macros of our own, no `unsafe`.
@@ -323,6 +343,9 @@ It tests the specification: where two versions behave differently, the text wasn
 | Start a program (`exec`) | Included | None found in `std` | Included |
 | MCP | Official SDK | None | JSON-RPC package, no MCP found |
 | Setup | Minutes | Compiler builds in 4 to 6 hours on 12 cores | An install script |
+
+**Update from 2026-12-30, also only read:** since v0.0.27, Blood includes an MCP client for stdio and
+Streamable HTTP, in `pkg/mcp`. In v0.0.25, there was only the server side, which the table missed.
 
 - **Blood** could probably implement everything here, but the code may break with each release.
 - **Rattle** can't yet, without writing HTTP, JSON and process handling first. A small part fits it
