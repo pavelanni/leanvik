@@ -1,0 +1,11 @@
+# The paths are those inside the container, see the command in the README.
+system_prompt = "You are a careful office assistant. Work with the files in your workspace."
+allowed_tools = ["exec", "read_file", "write_file"]
+workspace = "/work"
+skills_dir = "/config/skills"
+
+# Change these two lines. The API key doesn't belong here, but into the environment variable LLM_API_KEY.
+# host.containers.internal is your own computer, seen from inside the container.
+[model]
+base_url = "http://host.containers.internal:8000/v1"
+name = "my-model"

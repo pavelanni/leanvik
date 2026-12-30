@@ -36,5 +36,6 @@ test-image:
 	cd tests && CGO_ENABLED=0 GOOS=linux GOARCH=$$(podman image inspect --format '{{.Architecture}}' $(IMAGE)) \
 		go test -c -o ../build/agent-tests .
 	podman run --rm --read-only --cap-drop=all --workdir /tmp \
-		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
+		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" \
+		-v "$(CURDIR)/example:/example:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
 		--entrypoint /usr/libexec/catatonit/catatonit $(IMAGE) -- /agent-tests -test.count=1

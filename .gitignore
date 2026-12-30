@@ -6,3 +6,6 @@ docs/dev/
 # Build output
 /rust/target/
 /build/
+
+# The result of the example
+/example/work/report.md
