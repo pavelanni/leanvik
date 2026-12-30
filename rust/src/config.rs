@@ -177,7 +177,7 @@ const NOT_SUPPORTED_YET: &[&str] = &[
 ];
 
 /// Built-in tools that don't exist yet.
-const TOOLS_NOT_SUPPORTED_YET: &[&str] = &["exec", "read_file"];
+const TOOLS_NOT_SUPPORTED_YET: &[&str] = &["exec"];
 
 /// The smallest limit for results. The markers at the end of a result need some of it.
 const MIN_RESULT_BYTES: usize = 256;

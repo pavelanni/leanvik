@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -68,6 +70,7 @@ type result struct {
 	stdout   string
 	stderr   string
 	exitCode int
+	maxRSS   int64 // The most memory that the program had, in bytes.
 }
 
 // run starts bin with this input and environment, and waits until it ends. If env is nil, the program
@@ -105,7 +108,20 @@ func run(ctx context.Context, stdin io.Reader, env []string, bin string, args ..
 		stdout:   outText,
 		stderr:   errText,
 		exitCode: cmd.ProcessState.ExitCode(),
+		maxRSS:   maxRSS(cmd.ProcessState),
 	}, nil
+}
+
+// maxRSS returns the most memory that a finished program had, in bytes.
+func maxRSS(state *os.ProcessState) int64 {
+	usage, ok := state.SysUsage().(*syscall.Rusage)
+	if !ok {
+		return 0
+	}
+	if runtime.GOOS == "darwin" {
+		return usage.Maxrss
+	}
+	return usage.Maxrss * 1024 // Linux counts in KiB.
 }
 
 // capture collects one output of a program through a pipe. A buffer in exec.Cmd would be shorter,

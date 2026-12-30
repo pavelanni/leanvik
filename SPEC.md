@@ -147,6 +147,12 @@ names a variable that isn't set, that is an error in the settings.
 
 - `exec` runs `sh -c` with the command, in the workspace and with empty stdin.
 - `offset` is the first line to read and starts at 1. `limit` is the largest number of lines.
+- A page of `read_file` ends after a whole line. If a single line is too large for a page, it is cut, with
+  `[truncated]`, and the next page starts after this line.
+- An `offset` after the end of the file is an error that has the number of lines. An empty file is an empty
+  result.
+- `read_file` replaces bytes that aren't valid UTF-8 with `�`. Both file tools refuse everything that isn't
+  a regular file, such as a named pipe.
 - `write_file` replaces an existing file and creates missing folders.
 - Two underscores separate server and tool, so an MCP tool can't have the name of a built-in tool.
 

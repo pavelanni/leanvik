@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::config::Config;
 
 /// The last line of a result with a missing part.
-const TRUNCATED: &str = "[truncated]";
+pub const TRUNCATED: &str = "[truncated]";
 /// How many characters of broken arguments the model gets back.
 const MAX_ARGUMENT_CHARS: usize = 200;
 
@@ -86,6 +86,9 @@ impl Tools {
             ));
         }
         match name {
+            "read_file" => {
+                files::read_file(&self.workspace, parse(arguments)?, self.max_result_bytes)
+            }
             "write_file" => files::write_file(&self.workspace, parse(arguments)?),
             _ => Err(format!("{name} isn't supported yet")),
         }

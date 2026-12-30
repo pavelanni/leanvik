@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -107,12 +108,14 @@ func TestR06_UnknownTool(t *testing.T) {
 }
 
 func TestR08_OnlyAllowedTools(t *testing.T) {
-	m := newMockModel(t, toolReply(toolCall{"a", "read_file", `{"path": "x"}`}), textReply("done"))
-	wantAnswer(t, runWithConfig(t, workspaceConfig(m, t.TempDir(), "write_file")), "done\n")
-	if got := toolNames(t, m.request(t, 0)); !reflect.DeepEqual(got, []string{"write_file"}) {
-		t.Errorf("tools = %v, want only write_file", got)
+	dir := t.TempDir()
+	m := newMockModel(t, toolReply(write("a", "x", "1")), textReply("done"))
+	wantAnswer(t, runWithConfig(t, workspaceConfig(m, dir, "read_file")), "done\n")
+	if got := toolNames(t, m.request(t, 0)); !reflect.DeepEqual(got, []string{"read_file"}) {
+		t.Errorf("tools = %v, want only read_file", got)
 	}
-	wantFailedCall(t, toolResults(t, m.request(t, 1))[0].text, "read_file")
+	wantFailedCall(t, toolResults(t, m.request(t, 1))[0].text, "write_file", "read_file")
+	wantNoFile(t, filepath.Join(dir, "x"))
 }
 
 func TestR08_NoListNoTools(t *testing.T) {
@@ -128,6 +131,16 @@ func TestR08_NoListNoTools(t *testing.T) {
 			wantFailedCall(t, toolResults(t, m.request(t, 1))[0].text, "write_file")
 			wantNoFile(t, filepath.Join(dir, "x"))
 		})
+	}
+}
+
+func TestR08_SeveralTools(t *testing.T) {
+	m := newMockModel(t, textReply("done"))
+	wantAnswer(t, runWithConfig(t, workspaceConfig(m, t.TempDir(), "write_file", "read_file")), "done\n")
+	got := toolNames(t, m.request(t, 0))
+	slices.Sort(got)
+	if !reflect.DeepEqual(got, []string{"read_file", "write_file"}) {
+		t.Errorf("tools = %v, want read_file and write_file", got)
 	}
 }
 

@@ -212,7 +212,6 @@ func TestSettings_UnknownTool(t *testing.T) {
 func TestSettings_NotSupportedYet(t *testing.T) {
 	tests := []struct{ key, config string }{
 		{"exec", "allowed_tools = [\"write_file\", \"exec\"]\n" + minimalConfig},
-		{"read_file", "allowed_tools = [\"read_file\"]\n" + minimalConfig},
 		{"mcp", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
 		{"skills_dir", "skills_dir = \"skills\"\n" + minimalConfig},
 		{"exec_timeout_seconds", "exec_timeout_seconds = 1\n" + minimalConfig},
