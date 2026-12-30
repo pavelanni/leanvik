@@ -32,6 +32,12 @@ suggested. For the model parameters you can source [...]
 - **GitHub's CI didn't start.** The jobs waited for hours. So we ran the same commands on macOS, and in a
   Linux container.
 
+- **The API key could still reach stderr.** The agent removed it from the error answers of the model server,
+  but not from an answer with status 200 that has the wrong form. The second AI agent found this.
+- **Small deviations of a server ended the task.** The second AI agent also sent a tool call without an ID,
+  arguments as an object instead of text, and `null` as the number of tokens. The agent stopped each time.
+  Now it fills in what is missing.
+
 ## What we learned before writing code
 
 The AI agent tried the risky parts in a small prototype while it wrote the plan:

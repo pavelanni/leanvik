@@ -130,7 +130,8 @@ token_env = "CRM_TOKEN"
 The API key is in the environment variable `LLM_API_KEY`. If it isn't set or empty, the agent sends no
 `Authorization` header, because local model servers often need no key. A key that can't be in a header,
 for example with a line break, is an error with exit code 2. No error shows the key, also if the model
-server repeats it.
+server repeats it. Spaces around the key don't count. A key with fewer than 8 characters isn't hidden,
+because it is no real key, only a dummy for a local server.
 
 `token_env` is optional. A server with `url` gets the token as `Authorization: Bearer <token>`. A
 server with `command` gets the variable in its environment, under the same name. If `token_env`
@@ -212,7 +213,8 @@ Each rule is one test or more.
 - **R6 Bad tool calls:** invalid arguments or an unknown tool go back to the model as an error. The
   agent doesn't stop. If the arguments aren't a JSON object, the agent sends `{}` in their place with the
   next requests, because some servers refuse a history with broken arguments. The error has the start of
-  the original text.
+  the original text. A call with missing parts, for example without an ID, gets a replacement for them, so
+  that the next request is complete.
 - **R7 Failed tools:** the model sees the error text and the exit code.
 - **R8 Allowed tools:** the model sees only allowed tools, and the agent refuses all others. This
   includes MCP tools.

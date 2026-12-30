@@ -101,6 +101,54 @@ func TestR06_BadArguments(t *testing.T) {
 	}
 }
 
+// Not every server follows the API exactly. None of this may end the task.
+func TestR06_UnusualToolCalls(t *testing.T) {
+	const good = `"{\"path\": \"x\", \"content\": \"1\"}"`
+	tests := []struct {
+		name, call string
+		ok         bool
+	}{
+		{"arguments as an object", `{"id": "a", "type": "function", "function": {"name": "write_file", "arguments": {"path": "x", "content": "1"}}}`, true},
+		{"no type", `{"id": "a", "type": null, "function": {"name": "write_file", "arguments": ` + good + `}}`, true},
+		{"no ID", `{"function": {"name": "write_file", "arguments": ` + good + `}}`, true},
+		{"null ID", `{"id": null, "function": {"name": "write_file", "arguments": ` + good + `}}`, true},
+		{"empty ID", `{"id": "", "function": {"name": "write_file", "arguments": ` + good + `}}`, true},
+		{"no arguments", `{"id": "a", "function": {"name": "write_file"}}`, false},
+		{"null arguments", `{"id": "a", "function": {"name": "write_file", "arguments": null}}`, false},
+		{"null name", `{"id": "a", "function": {"name": null, "arguments": "{}"}}`, false},
+		{"no function", `{"id": "a"}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"choices": [{"message": {"content": null, "tool_calls": [` + tt.call + `]}}]}`
+			m := newMockModel(t, reply{body: body}, reply{body: body}, textReply("done"))
+			dir := t.TempDir()
+			wantAnswer(t, runWithConfig(t, workspaceConfig(m, dir, "write_file")), "done\n")
+
+			results := toolResults(t, m.request(t, 2))
+			if len(results) != 2 {
+				t.Fatalf("results = %v, want 2", results)
+			}
+			if tt.ok {
+				wantFile(t, filepath.Join(dir, "x"), "1")
+			} else {
+				wantFailedCall(t, results[0].text)
+			}
+			// The call in the history is complete, and its result has the same ID.
+			calls, _ := m.request(t, 2).messages(t)[2]["tool_calls"].([]any)
+			call, _ := calls[0].(map[string]any)
+			function, _ := call["function"].(map[string]any)
+			_, isText := function["arguments"].(string)
+			if call["id"] != results[0].id || results[0].id == "" || call["type"] != "function" || !isText {
+				t.Errorf("call = %v with the result %v, want a complete call", call, results[0])
+			}
+			if strings.Contains(tt.name, "ID") && results[0].id == results[1].id {
+				t.Errorf("both calls have the ID %q, want different ones", results[0].id)
+			}
+		})
+	}
+}
+
 func TestR06_UnknownTool(t *testing.T) {
 	m := newMockModel(t, toolReply(toolCall{"a", "delete_file", "{}"}), textReply("done"))
 	wantAnswer(t, runWithConfig(t, workspaceConfig(m, t.TempDir(), "write_file")), "done\n")

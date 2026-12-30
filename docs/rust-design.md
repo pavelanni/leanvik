@@ -175,6 +175,9 @@ Not used **(proposed)**:
 - **`anyhow` and `thiserror`:** we write our error types by hand, because they are a good
   exercise and show how errors work in Rust.
 
+`reqwest` reads the certificates of the system when the agent starts, also for an address with `http://`. So
+the container image in PR 5 needs the package `ca-certificates`.
+
 Two choices wait for their PR. Stopping a process group needs a system call, and our own code has no
 `unsafe`, so PR 3 needs a small crate such as `nix` or `rustix`. PR 4 decides how to parse the
 header of a skill, with a YAML crate or by hand.

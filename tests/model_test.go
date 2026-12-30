@@ -52,12 +52,22 @@ func TestModel_TotalLine(t *testing.T) {
 	}
 }
 
+// The tokens are only statistics, so a wrong count never costs us the answer.
 func TestModel_WithoutUsage(t *testing.T) {
-	m := newMockModel(t, reply{body: `{"choices": [{"message": {"content": "42"}}]}`})
-	got := runWithConfig(t, m.config(""))
-	wantAnswer(t, got, "42\n")
-	if !strings.Contains(got.stderr, "steps=1 input_tokens=0 output_tokens=0 ") {
-		t.Errorf("stderr = %q, want 0 tokens", got.stderr)
+	for name, usage := range map[string]string{
+		"missing":      ``,
+		"null":         `, "usage": null`,
+		"null counts":  `, "usage": {"prompt_tokens": null, "completion_tokens": null}`,
+		"wrong counts": `, "usage": {"prompt_tokens": -1, "completion_tokens": "5"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMockModel(t, reply{body: `{"choices": [{"message": {"content": "42"}}]` + usage + `}`})
+			got := runWithConfig(t, m.config(""))
+			wantAnswer(t, got, "42\n")
+			if !strings.Contains(got.stderr, "steps=1 input_tokens=0 output_tokens=0 ") {
+				t.Errorf("stderr = %q, want 0 tokens", got.stderr)
+			}
+		})
 	}
 }
 
@@ -131,6 +141,7 @@ func TestModel_ErrorResponses(t *testing.T) {
 		{"JSON", openAIError(401, "no such key"), []string{"401", "no such key"}},
 		{"no text", reply{status: 503}, []string{"503"}},
 		{"not JSON", reply{body: "<html>"}, []string{"model server"}},
+		{"error with status 200", openAIError(200, "rate limit"), []string{"model server", "rate limit"}},
 		{"no choices", reply{body: `{"choices": []}`}, []string{"model server", "choices"}},
 	}
 	for _, tt := range tests {
@@ -163,6 +174,45 @@ func TestModel_HidesAPIKeyInError(t *testing.T) {
 		if strings.Contains(got.stderr, "sk-t") {
 			t.Errorf("stderr = %q, want it without the key", got.stderr)
 		}
+	}
+}
+
+// The key can be in an answer of any form, also one that looks successful.
+func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
+	const key = "ab/cd-1234567890"
+	for name, tt := range map[string]struct {
+		key   string
+		reply reply
+	}{
+		"status 200, wrong type": {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
+		"status 200, only text":  {key, reply{body: `"wrong key ` + key + `"`}},
+		"escaped slash":          {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
+		"space after the key":    {key + " ", openAIError(401, "wrong key '"+key+"'")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMockModel(t, tt.reply)
+			got := runWithKey(t, m.config(""), tt.key)
+			wantTaskError(t, got, "[key]")
+			if strings.Contains(got.stderr, "cd-1234567890") {
+				t.Errorf("stderr = %q, want it without the key", got.stderr)
+			}
+		})
+	}
+}
+
+// Local servers often get a dummy such as "x". Hiding it would make every error unreadable.
+func TestModel_ShortKeyIsNoSecret(t *testing.T) {
+	m := newMockModel(t, openAIError(400, "maximum context exceeded"))
+	wantTaskError(t, runWithKey(t, m.config(""), "x"), "maximum context exceeded")
+}
+
+func TestModel_ErrorStaysOneShortLine(t *testing.T) {
+	m := newMockModel(t, openAIError(400, `a\u001b[2Jb`), reply{body: `{"choices": "` + strings.Repeat("x", 100_000) + `"}`})
+	if got := runWithConfig(t, m.config("")); strings.Contains(got.stderr, "\x1b") {
+		t.Errorf("stderr = %q, want no control characters", got.stderr)
+	}
+	if got := runWithConfig(t, m.config("")); len(got.stderr) > 3000 {
+		t.Errorf("stderr has %d bytes, want a short message", len(got.stderr))
 	}
 }
 

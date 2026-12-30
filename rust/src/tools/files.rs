@@ -90,7 +90,7 @@ pub fn read_file(root: &Path, args: ReadArgs, max: usize) -> Result<String, Stri
     let mut truncated = false;
     let mut next = offset;
     while next - offset < limit {
-        let left = room - page.len();
+        let left = room.saturating_sub(page.len());
         // A little more than fits: enough to see that it doesn't fit, and to have the whole character at
         // the cut.
         let mut bytes = Vec::new();
@@ -103,7 +103,9 @@ pub fn read_file(root: &Path, args: ReadArgs, max: usize) -> Result<String, Stri
         }
         // Measured after this step, because the replacement for a wrong byte is longer than the byte.
         let line = String::from_utf8_lossy(&bytes);
-        if line.len() <= left {
+        // If only the line break of the first line is over, it can use the space for the markers.
+        let only_line_break = page.is_empty() && line.len() == left + 1 && line.ends_with('\n');
+        if line.len() <= left || only_line_break {
             page.push_str(&line);
             next += 1;
             continue;

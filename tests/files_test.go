@@ -259,6 +259,19 @@ func TestR14_LongLine(t *testing.T) {
 	}
 }
 
+// The line fits, and only its line break is over the space for text. So nothing is missing.
+func TestR14_LineBreakAtLimit(t *testing.T) {
+	dir := t.TempDir()
+	for size := 185; size <= 195; size++ {
+		line := strings.Repeat("a", size) + "\n"
+		createFile(t, filepath.Join(dir, "x"), line+"end\n")
+		got := readFile(t, "max_result_bytes = 256\n", dir, map[string]any{"path": "x"})
+		if strings.HasPrefix(got, line) == strings.Contains(got, "[truncated]") {
+			t.Errorf("result for %d characters = %q, want either the whole line or a marker", size, got)
+		}
+	}
+}
+
 // The file has 1 GiB and no line break, but needs no space on the disk.
 func TestR14_LargeFile(t *testing.T) {
 	dir := t.TempDir()
@@ -344,7 +357,11 @@ func TestR15_ReadStaysInside(t *testing.T) {
 	for name, path := range paths {
 		t.Run(name, func(t *testing.T) {
 			text := readFile(t, "", dir, map[string]any{"path": path})
-			wantFailedCall(t, text)
+			if name == "link without target" {
+				wantFailedCall(t, text)
+			} else {
+				wantFailedCall(t, text, "outside")
+			}
 			if strings.HasSuffix(text, "secret") {
 				t.Errorf("result = %q, want no content", text)
 			}

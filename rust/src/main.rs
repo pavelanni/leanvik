@@ -68,9 +68,10 @@ fn run(agent: &mut Agent, task: String) -> Result<(), String> {
         .map_err(|error| format!("printing the answer: {error}"))
 }
 
-/// Prints an error as one line, also if a name in the message has a line break.
+/// Prints an error as one line. Parts of the message can come from others, so line breaks and other
+/// control characters, which could change the terminal, become spaces.
 fn print_error(message: &str) {
-    let line = message.replace(['\n', '\r'], " ");
+    let line = message.replace(char::is_control, " ");
     // Not eprintln, because it panics if nobody reads stderr any more.
     let _ = writeln!(std::io::stderr(), "error: {line}");
 }
