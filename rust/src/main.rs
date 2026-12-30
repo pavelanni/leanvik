@@ -7,13 +7,19 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use agent::Agent;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::oneshot;
 
 /// Exit code for a task that failed.
 const EXIT_FAILED: u8 = 1;
 /// Exit code for wrong usage or settings.
 const EXIT_USAGE: u8 = 2;
+/// How long the agent has after a signal to stop in the usual way.
+const SIGNAL_GRACE: Duration = Duration::from_secs(1);
 
 /// The arguments of the command line.
 struct Args {
@@ -54,18 +60,61 @@ fn prepare() -> Result<(Agent, String), String> {
 
 /// Works on the task and prints the answer.
 fn run(agent: &mut Agent, task: String) -> Result<(), String> {
-    // One thread is enough, because the agent does one step after the other.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| format!("starting the runtime: {error}"))?;
-    let answer = runtime.block_on(agent.run(task))?;
+    let stopped = watch_signals()?;
+    let runtime = new_runtime()?;
+    // After a signal, select drops the loop, and that stops a running command too.
+    let result = runtime.block_on(async {
+        tokio::select! {
+            result = agent.run(task) => result,
+            Ok(name) = stopped => Err(format!("stopped by {name}")),
+        }
+    });
+    // Otherwise, the runtime would wait for a name lookup that still runs.
+    runtime.shutdown_background();
+    let answer = result?;
 
     let end = if answer.ends_with('\n') { "" } else { "\n" };
     let mut stdout = std::io::stdout();
     write!(stdout, "{answer}{end}")
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("printing the answer: {error}"))
+}
+
+/// Waits for SIGINT and SIGTERM in a thread of its own. After the first one, the receiver gets its name. The
+/// main thread can't always react, for example while nobody reads our output. So after a moment, this thread
+/// ends the program itself.
+fn watch_signals() -> Result<oneshot::Receiver<&'static str>, String> {
+    let on_error = |error| format!("waiting for signals: {error}");
+    let runtime = new_runtime()?;
+    let (mut interrupt, mut terminate) = {
+        // Here and not in the thread, so that no signal is missed from now on.
+        let _context = runtime.enter();
+        (
+            signal(SignalKind::interrupt()).map_err(on_error)?,
+            signal(SignalKind::terminate()).map_err(on_error)?,
+        )
+    };
+    let (sender, receiver) = oneshot::channel();
+    std::thread::spawn(move || {
+        let name = runtime.block_on(async {
+            tokio::select! {
+                _ = interrupt.recv() => "SIGINT",
+                _ = terminate.recv() => "SIGTERM",
+            }
+        });
+        let _ = sender.send(name);
+        std::thread::sleep(SIGNAL_GRACE);
+        std::process::exit(EXIT_FAILED.into());
+    });
+    Ok(receiver)
+}
+
+/// A runtime with one thread, because the agent does one step after the other.
+fn new_runtime() -> Result<Runtime, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("starting the runtime: {error}"))
 }
 
 /// Prints an error as one line. Parts of the message can come from others, so line breaks and other

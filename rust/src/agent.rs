@@ -67,7 +67,7 @@ impl Agent {
                 };
             }
 
-            let results = self.run_tools(&answer.tool_calls);
+            let results = self.run_tools(&answer.tool_calls).await;
             messages.push(Message::Assistant {
                 content: answer.content,
                 tool_calls: answer.tool_calls.into_iter().map(for_history).collect(),
@@ -78,13 +78,14 @@ impl Agent {
     }
 
     /// Runs all tool calls of one answer, in order, and prints a line about each.
-    fn run_tools(&self, calls: &[ToolCall]) -> Vec<Message> {
+    async fn run_tools(&self, calls: &[ToolCall]) -> Vec<Message> {
         let mut results = Vec::new();
         for call in calls {
             let started = Instant::now();
             let result = self
                 .tools
-                .run(&call.function.name, &call.function.arguments);
+                .run(&call.function.name, &call.function.arguments)
+                .await;
             // Not eprintln, because it panics if nobody reads stderr any more.
             let _ = writeln!(
                 std::io::stderr(),

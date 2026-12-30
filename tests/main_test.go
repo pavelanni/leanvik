@@ -38,6 +38,9 @@ var errOutputTooLarge = errors.New("too much output")
 var agentBin string
 
 func TestMain(m *testing.M) {
+	if os.Getenv(helperVariable) != "" {
+		os.Exit(startOtherSession())
+	}
 	agentBin = os.Getenv("LEANVIK_BIN")
 	if err := checkBin(agentBin); err != nil {
 		fmt.Fprintln(os.Stderr, "LEANVIK_BIN:", err)
@@ -77,14 +80,30 @@ type result struct {
 // gets the environment of the tests. An exit code other than 0 is a result, not an error. A process
 // that still has the output open afterwards is an error.
 func run(ctx context.Context, stdin io.Reader, env []string, bin string, args ...string) (result, error) {
-	stdout, err := newCapture()
+	p, err := start(ctx, stdin, env, bin, args...)
 	if err != nil {
 		return result{}, err
+	}
+	return p.wait()
+}
+
+// program is a program that runs.
+type program struct {
+	ctx            context.Context
+	cmd            *exec.Cmd
+	stdout, stderr *capture
+}
+
+// start starts bin like run, but doesn't wait for its end. The caller has to call wait.
+func start(ctx context.Context, stdin io.Reader, env []string, bin string, args ...string) (*program, error) {
+	stdout, err := newCapture()
+	if err != nil {
+		return nil, err
 	}
 	stderr, err := newCapture()
 	if err != nil {
 		_, _ = stdout.finish(time.Now())
-		return result{}, err
+		return nil, err
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -92,23 +111,33 @@ func run(ctx context.Context, stdin io.Reader, env []string, bin string, args ..
 	cmd.Env = env
 	cmd.Stdout = stdout.writer
 	cmd.Stderr = stderr.writer
-	runErr := cmd.Run()
-	deadline := time.Now().Add(outputGrace)
-	outText, outErr := stdout.finish(deadline)
-	errText, errErr := stderr.finish(deadline)
+	if err := cmd.Start(); err != nil {
+		_, _ = stdout.finish(time.Now())
+		_, _ = stderr.finish(time.Now())
+		return nil, fmt.Errorf("starting %s: %w", bin, err)
+	}
+	return &program{ctx: ctx, cmd: cmd, stdout: stdout, stderr: stderr}, nil
+}
 
-	if err := errors.Join(ctx.Err(), outErr, errErr); err != nil {
-		return result{}, fmt.Errorf("running %s: %w", bin, err)
+// wait waits until the program ends, and returns what run describes.
+func (p *program) wait() (result, error) {
+	runErr := p.cmd.Wait()
+	deadline := time.Now().Add(outputGrace)
+	outText, outErr := p.stdout.finish(deadline)
+	errText, errErr := p.stderr.finish(deadline)
+
+	if err := errors.Join(p.ctx.Err(), outErr, errErr); err != nil {
+		return result{}, fmt.Errorf("running %s: %w", p.cmd.Path, err)
 	}
 	var exitErr *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &exitErr) {
-		return result{}, fmt.Errorf("running %s: %w", bin, runErr)
+		return result{}, fmt.Errorf("running %s: %w", p.cmd.Path, runErr)
 	}
 	return result{
 		stdout:   outText,
 		stderr:   errText,
-		exitCode: cmd.ProcessState.ExitCode(),
-		maxRSS:   maxRSS(cmd.ProcessState),
+		exitCode: p.cmd.ProcessState.ExitCode(),
+		maxRSS:   maxRSS(p.cmd.ProcessState),
 	}, nil
 }
 

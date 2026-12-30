@@ -146,13 +146,19 @@ names a variable that isn't set, that is an error in the settings.
 | `write_file` | `path`, `content` | A short confirmation |
 | `<server>__<tool>` | From the MCP server | The text from the MCP server |
 
-- `exec` runs `sh -c` with the command, in the workspace and with empty stdin.
+- `exec` runs `sh -c` with the command, in the workspace and with empty stdin. Its result always has a marker
+  with the exit code, also for 0, or with the time limit. If a signal ended the shell, the exit code is 128
+  plus the number of the signal, as shells show it.
+- `exec` returns the start of a large output. It reads the rest and throws it away, so that the command can go
+  on.
+- A command that reaches the time limit isn't a failed call. The model gets the output until then, and the
+  marker always has the word `seconds`, also for 1.
 - `offset` is the first line to read and starts at 1. `limit` is the largest number of lines.
 - A page of `read_file` ends after a whole line. If a single line is too large for a page, it is cut, with
   `[truncated]`, and the next page starts after this line.
 - An `offset` after the end of the file is an error that has the number of lines. An empty file is an empty
   result.
-- `read_file` replaces bytes that aren't valid UTF-8 with `�`. Both file tools refuse everything that isn't
+- `exec` and `read_file` replace bytes that aren't valid UTF-8 with `�`. Both file tools refuse everything that isn't
   a regular file, such as a named pipe.
 - `write_file` replaces an existing file and creates missing folders.
 - Two underscores separate server and tool, so an MCP tool can't have the name of a built-in tool.
@@ -186,6 +192,9 @@ total steps=2 input_tokens=8210 output_tokens=342 seconds=6.20
   with `error:` because the call failed.
 - `tool` is the name that the model used. Each character that isn't visible ASCII becomes `?`, and so does
   an empty name. Only the first 100 characters are shown.
+- After `SIGINT` or `SIGTERM`, the error is `stopped by SIGINT` or `stopped by SIGTERM`. A tool call that was
+  stopped has no line. If nobody reads the output, the agent can't print these lines. It still ends after
+  about one second. Other signals, such as `SIGHUP`, aren't handled.
 - The `total` line is always the last one, also with exit code 1. With exit code 2, there is only an
   `error:` line, because no task started.
 
@@ -227,10 +236,12 @@ Each rule is one test or more.
 
 - **R11 Large output:** `exec` keeps a limited amount in memory, however much the command prints.
 - **R12 Stuck commands:** each command has its own process group. `exec` stops the whole group at the
-  time limit, and also when the command ends, so programs in the background don't run on. If the
-  agent gets `SIGINT` or `SIGTERM`, it stops the group and ends with exit code 1. Two cases aren't
-  covered: programs that start their own session, and an agent stopped with `SIGKILL`. For these, the
-  container has to clean up.
+  time limit, and also when the command ends, so programs in the background don't run on. It uses
+  `SIGKILL`, because programs can ignore other signals. If the agent gets `SIGINT` or `SIGTERM`, it stops the
+  group and ends with exit code 1. Two cases aren't covered: programs that start their own session or process
+  group, and an agent stopped with `SIGKILL`. For these, the container has to clean up. On Linux, GNU
+  `timeout` starts its own process group. If such a program keeps the output open, `exec` still returns
+  after about one more second.
 - **R13 No secrets for commands:** programs that `exec` starts don't get the API key or the tokens of
   MCP servers in their environment. An MCP server with stdio gets only its own token.
 - **R14 Large files:** `read_file` returns pages, and says how to get the next one.

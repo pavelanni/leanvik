@@ -167,6 +167,7 @@ Versions checked on 2026-12-28. The choice of crates, except `tokio` and `rmcp`,
 | `tokio` | 1.55 | Needed by `rmcp`. One thread, only the features that we use | 2 |
 | `reqwest` | 0.13 | HTTP and TLS. `rmcp` uses the same version, so there is only one copy | 2 |
 | `serde_json` | 1 | Messages and tool arguments | 2 |
+| `rustix` | 1.1 | Stops a process group. Only the features for processes | 3 |
 | `rmcp` | 3.17 | Official MCP SDK, without its default features, which include the server side | 6 |
 
 Not used **(proposed)**:
@@ -178,9 +179,16 @@ Not used **(proposed)**:
 `reqwest` reads the certificates of the system when the agent starts, also for an address with `http://`. So
 the container image in PR 5 needs the package `ca-certificates`.
 
-Two choices wait for their PR. Stopping a process group needs a system call, and our own code has no
-`unsafe`, so PR 3 needs a small crate such as `nix` or `rustix`. PR 4 decides how to parse the
-header of a skill, with a YAML crate or by hand.
+The image also needs a small init process such as `tini`. Programs that `exec` stops in the background become
+children of process 1. If that is the agent, nobody removes them from the process table.
+
+The loop runs in one thread. Since PR 3, there is a second one that only waits for `SIGINT` and `SIGTERM`,
+because the first one can't react while nobody reads its output.
+
+Stopping a process group needs a system call, and our own code has no `unsafe`. So PR 3 added `rustix`. The
+crate `nix` would work too, but it has more parts that we don't use.
+
+One choice waits for its PR: PR 4 decides how to parse the header of a skill, with a YAML crate or by hand.
 
 ## Working on a PR
 

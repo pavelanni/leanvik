@@ -12,8 +12,8 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > secrets or data that you can't afford to lose or leak.
 
 **Status on 2026-12-30:** there is a [specification](SPEC.md) and the start of the first version, in
-Rust. The agent can work on a task with the tools `read_file` and `write_file`. Commands (`exec`),
-retries after a failed request and skills are still missing. The first version to share will come without
+Rust. The agent can work on a task with the tools `exec`, `read_file` and `write_file`. Retries after a
+failed request and skills are still missing. The first version to share will come without
 MCP, which follows after it.
 
 ## Why this project exists
@@ -101,6 +101,10 @@ make build
 rust/target/debug/leanvik --config agent.toml "Read notes.txt and write a summary to summary.md."
 ```
 
+To let the model run commands, add `"exec"` to `allowed_tools`, but **only inside a container or sandbox**. A
+command can do everything that your user can do. `workspace` is only the folder where it starts, not a limit.
+An image for this comes with one of the next steps.
+
 The [specification](SPEC.md#names-of-the-settings) has all settings. The agent refuses those that it doesn't
 support yet.
 
@@ -114,9 +118,10 @@ The Rust version uses few crates, and each one needs a reason:
 | `toml` | Reads the format of the settings file |
 | `reqwest` | HTTP and TLS for the requests to the model |
 | `serde_json` | Messages and the arguments of tool calls |
-| `tokio` | The runtime that `reqwest` needs. We use it with one thread |
+| `tokio` | The runtime that `reqwest` needs. It also starts commands and waits for signals |
+| `rustix` | Stops all programs of a command at once, without `unsafe` in our code |
 
-These crates need others, about 90 in total on macOS. Most of them came with HTTP and TLS.
+These crates need others, about 100 in total on macOS. Most of them came with HTTP and TLS.
 
 ## License
 
