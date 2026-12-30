@@ -84,3 +84,91 @@ func TestSettings_KeepsSecretOutOfError(t *testing.T) {
 		t.Errorf("stderr = %q, want it without the value", got.stderr)
 	}
 }
+
+func TestSettings_EmptyText(t *testing.T) {
+	tests := []struct{ key, line string }{
+		{"system_prompt", `system_prompt = "You answer questions."`},
+		{"model.base_url", `base_url = "http://localhost:8000/v1"`},
+		{"model.name", `name = "my-model"`},
+	}
+	for _, tt := range tests {
+		for _, value := range []string{`""`, `" "`} {
+			t.Run(tt.key+"="+value, func(t *testing.T) {
+				name, _, _ := strings.Cut(tt.line, " = ")
+				config := strings.Replace(minimalConfig, tt.line, name+" = "+value, 1)
+				wantUsageError(t, runWithConfig(t, config), tt.key)
+			})
+		}
+	}
+}
+
+func TestSettings_LimitOfZero(t *testing.T) {
+	tests := []struct{ key, config string }{
+		{"max_steps", "max_steps = 0\n" + minimalConfig},
+		{"exec_timeout_seconds", "exec_timeout_seconds = 0\n" + minimalConfig},
+		{"mcp_timeout_seconds", "mcp_timeout_seconds = 0\n" + minimalConfig},
+		{"max_result_bytes", "max_result_bytes = 0\n" + minimalConfig},
+		{"model.timeout_seconds", minimalConfig + "timeout_seconds = 0\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			wantUsageError(t, runWithConfig(t, tt.config), tt.key)
+		})
+	}
+}
+
+func TestSettings_MCPServers(t *testing.T) {
+	const url = "url = \"http://localhost:9000/mcp\"\n"
+	tests := []struct{ name, server, want string }{
+		{"url and command", "[mcp.crm]\ncommand = [\"crm\"]\n" + url, "crm"},
+		{"neither url nor command", "[mcp.crm]\n", "crm"},
+		{"empty url", "[mcp.crm]\nurl = \"\"\n", "crm"},
+		{"empty command", "[mcp.crm]\ncommand = []\n", "crm"},
+		{"command without a program", "[mcp.crm]\ncommand = [\"\"]\n", "crm"},
+		{"underscore in the name", "[mcp.my_crm]\n" + url, "my_crm"},
+		{"space in the name", "[mcp.\"my crm\"]\n" + url, "my crm"},
+		{"empty name", "[mcp.\"\"]\n" + url, "mcp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantUsageError(t, runWithConfig(t, minimalConfig+tt.server), "mcp", tt.want)
+		})
+	}
+}
+
+func TestSettings_UnknownTool(t *testing.T) {
+	const server = "[mcp.crm]\nurl = \"http://localhost:9000/mcp\"\n"
+	tests := []struct{ name, tool, servers string }{
+		{"typing mistake", "raed_file", ""},
+		{"unknown server", "crm__find", ""},
+		{"no tool after the server", "crm__", server},
+		{"empty", "", server},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := "allowed_tools = [\"" + tt.tool + "\"]\n" + minimalConfig + tt.servers
+			wantUsageError(t, runWithConfig(t, config), "allowed_tools", tt.tool)
+		})
+	}
+}
+
+// This test describes an unfinished agent: it stops if a setting needs a part that doesn't exist yet,
+// instead of ignoring the setting. Each change that adds such a part removes its cases here.
+func TestSettings_NotSupportedYet(t *testing.T) {
+	tests := []struct{ key, config string }{
+		{"allowed_tools", "allowed_tools = [\"read_file\"]\n" + minimalConfig},
+		{"workspace", "workspace = \".\"\n" + minimalConfig},
+		{"skills_dir", "skills_dir = \"skills\"\n" + minimalConfig},
+		{"max_steps", "max_steps = 1\n" + minimalConfig},
+		{"exec_timeout_seconds", "exec_timeout_seconds = 1\n" + minimalConfig},
+		{"mcp_timeout_seconds", "mcp_timeout_seconds = 1\n" + minimalConfig},
+		{"max_result_bytes", "max_result_bytes = 1024\n" + minimalConfig},
+		{"model.max_retries", minimalConfig + "max_retries = 0\n"},
+		{"mcp", minimalConfig + "[mcp.my-crm2]\nurl = \"http://localhost:9000/mcp\"\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			wantNotYet(t, runWithConfig(t, tt.config), tt.key)
+		})
+	}
+}
