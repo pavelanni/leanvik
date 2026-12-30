@@ -77,14 +77,24 @@ pub async fn exec(
     Ok(output.into_result(&marker))
 }
 
+/// How often we send the signal to a group. In our tests, two times were always enough.
+const KILL_ATTEMPTS: u32 = 20;
+
 /// A process group. Dropping it stops all its programs. That also happens if the task itself is stopped while
 /// `exec` waits, because Rust then drops the values of `exec`.
 struct Group(Pid);
 
 impl Drop for Group {
     fn drop(&mut self) {
-        // SIGKILL, because programs can ignore the other signals. An error means that all have ended already.
-        let _ = kill_process_group(self.0, Signal::KILL);
+        // SIGKILL, because programs can ignore the other signals. An error means that all have ended. On macOS,
+        // the signal can miss a program that is just being started, so repeat it. Not forever, because on Linux
+        // there is no error while an ended program still waits for its parent.
+        for _ in 0..KILL_ATTEMPTS {
+            if kill_process_group(self.0, Signal::KILL).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 

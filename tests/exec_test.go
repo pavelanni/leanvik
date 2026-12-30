@@ -300,6 +300,22 @@ func TestR12_ExecStopsCommands(t *testing.T) {
 	})
 }
 
+// On macOS, a signal to a process group can miss a program that is just being started. So here, the shell ends
+// while a program in the background still starts others. Often, because it depends on the timing.
+func TestR12_ExecStopsProgramsThatJustStart(t *testing.T) {
+	path, alive := alivePipe(t)
+	command := "exec 3> " + path + "; (for i in " + strings.Repeat("x ", 60) + "; do sleep 30 & done; wait) >/dev/null 2>&1 & sleep 0.01"
+	var calls []toolCall
+	for i := range 60 {
+		calls = append(calls, toolCall{strconv.Itoa(i), "exec", args(map[string]any{"command": command})})
+	}
+	m := newMockModel(t, toolReply(calls...), textReply("done"))
+	wantAnswer(t, runWithConfig(t, workspaceConfig(m, t.TempDir(), "exec")), "done\n")
+	if alive() {
+		t.Error("a program of a command still runs")
+	}
+}
+
 // signalAgent runs the agent with these settings, sends a signal as soon as ready returns true, and checks
 // that the agent stops with an error that names the signal.
 func signalAgent(t *testing.T, config string, sig syscall.Signal, name string, ready func() bool) {

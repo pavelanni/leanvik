@@ -46,6 +46,10 @@ The AI agent tried the risky part, stopping programs, in a small prototype on ma
 - **The new signal handling made one case worse.** If nobody read the agent's output, it ignored `SIGINT` and
   `SIGTERM`, because its only thread was waiting. Before this PR, these signals ended it at once. The second AI
   agent found this too. Now a second thread waits for signals.
+- **On macOS, one signal to a group isn't enough.** After the review, one of 60 repeated tests failed: a
+  program of the command had survived. We measured it: the signal can miss a program that is just being
+  started, in up to 8% of our tries. On Linux, that never happened. Now the agent repeats the signal until the
+  group is gone. Without repeating a test that had always passed, we wouldn't have seen this.
 - **The agent waited for a name server after a signal.** With an unreachable one, it ended only after 9
   seconds in our test. Container tools often lose patience after 10. Now it ends at once.
 
@@ -71,3 +75,13 @@ The agent ran in a container, because `exec` was allowed:
 We also broke the program on purpose in 10 ways, for example without the process group. The tests caught 9
 of them, and the last one after the review, see above. The wait for the name server has no test, because it
 needs a special network. We checked it by hand in a container.
+
+## Time and tokens
+
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| PR 3, with the plan and the review by the second AI agent | 24 minutes | 282,654 | 6,002,076 | 87,105 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted
+as in [PR 0](00-setup.md#time-and-tokens), until just before this section was written. The tokens of the
+model that the agent used in the test aren't included.
