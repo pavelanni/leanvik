@@ -1,6 +1,6 @@
 # Design of the Rust version
 
-Status: approved on 2026-12-28. PR 0 adds the setup.
+Status: approved on 2026-12-28, changed on 2026-12-30, see [Change of plan](#change-of-plan).
 
 [SPEC.md](../SPEC.md) says what the agent does. This document says how we build the first version, in
 which order, and why. If the two differ on behavior, the specification wins. The list of PRs below
@@ -8,6 +8,22 @@ replaces the shorter list in the specification's process section.
 
 Decisions marked **(proposed)** were suggested by the AI agent and accepted in the review of this
 document.
+
+## Change of plan
+
+On 2026-12-30, the person decided to have a first working version early in January 2027, to share it
+with their team. We keep the original plan readable and mark what changed:
+
+| Topic | Before | Now |
+| --- | --- | --- |
+| Exercises | The person writes a part of each PR | Postponed. They can come back for readers who want to extend the agent |
+| Explaining the code | Nothing is merged that the person can't explain | Paused until the exercises are back. The person checks the behavior and the decisions, and a second AI agent reviews each PR |
+| Size of a PR | At most about 200 lines of Rust | No fixed limit, one topic per PR |
+| MCP | PRs 8 and 9 | Not in the first version, but the next step after it |
+| Blood | After all of Rust | Starts after the first version in Rust |
+
+What didn't change: tests before code, and all safety rules, because people will run this version with
+`exec`.
 
 ## Goals
 
@@ -45,29 +61,25 @@ the design develops.
 
 ## Steps
 
-Each PR adds the tests for its rules before the code. A rule can appear twice if a later part extends
-it. A PR that grows past about 200 lines of Rust is split.
+Each PR adds the tests for its rules before the code.
 
-| PR | Adds | Rules | Rust focus | The person writes |
-| --- | --- | --- | --- | --- |
-| 0 | Toolchain, CI, Go test setup | None | Cargo project | Nothing |
-| 1 | Command line and settings | None, see "Settings" in the specification | `Result`, `serde` | Checks of the settings |
-| 2 | One question, one answer | R4 | `async`, structs for JSON | How to classify an answer |
-| 3 | Loop with a basic `read_file` | R5, R6, R7, R8, R10 | Enums, `match`, ownership | When the loop stops |
-| 4 | Complete file tools | R9, R14, R15 | Paths, slices, UTF-8 | How to cut text safely |
-| 5 | Retries and cut-off answers | R1, R2, R3 | Error types | What to retry |
-| 6 | `exec` | R7, R9, R11, R13 | Processes, pipes | How to limit the output |
-| 7 | Stuck commands | R12 | `select!`, signals | The order of the cleanup |
-| 8 | MCP over stdio | R8, R9, R13, R16, R17 | Using an `async` library | Names of the tools |
-| 9 | MCP over HTTP | R9, R17 | Traits | Which errors the model sees |
-| 10 | Skills | R15, R18 to R22 | Parsing, iterators | Validation of a skill |
-| 11 | Benchmark image | None | Release builds | Nothing |
+| PR | Adds | Rules | Rust focus |
+| --- | --- | --- | --- |
+| 0 | Toolchain, CI, Go test setup | None | Cargo project |
+| 1 | Command line and settings | None, see "Settings" in the specification | `Result`, `serde` |
+| 2 | Model, loop, `read_file` and `write_file` | R4 to R10, R14, R15 | `async`, enums, paths, UTF-8 |
+| 3 | `exec` | R7, R9, R11, R12, R13 | Processes, pipes, `select!`, signals |
+| 4 | Retries, cut-off answers, skills | R1, R2, R3, R15, R18 to R22 | Error types, parsing |
+| 5 | Container image, instructions, an example task | None | Release builds |
+| | **First version to share** | | |
+| 6 | MCP over stdio and HTTP | R8, R9, R13, R16, R17 | Using an `async` library, traits |
+| 7 | Benchmark image | None | None |
 
-Between PR 3 and PR 4, `read_file` has no size limit and can leave the workspace. PR 3 must say so,
-and the agent isn't used on real data before PR 4.
+The first plan had 12 smaller PRs. Its version is in the history of this file. The work on Blood starts
+after PR 5, with a short trial: one HTTPS request, JSON, and stopping a process group.
 
 **Settings of later parts (proposed):** PR 1 knows all keys of the specification. If a setting needs
-a part that doesn't exist yet, such as `mcp` before PR 8, the agent stops with exit code 2. It never
+a part that doesn't exist yet, such as `mcp` before PR 6, the agent stops with exit code 2. It never
 ignores such a setting silently.
 
 ## Structure
@@ -115,7 +127,7 @@ How they work **(proposed)**:
 - The names start with the rule, for example `TestR05_RunsAllToolCallsInOrder`.
 - The mock model server returns prepared answers in order and records the requests. A test checks
   both what the agent printed and what it sent.
-- The mock servers use only the standard library. For MCP, we decide in PR 8 whether to use the
+- The mock servers use only the standard library. For MCP, we decide in PR 6 whether to use the
   official Go SDK instead.
 - Tests of the agent's time limits use limits of 1 or 2 seconds, because the settings are whole
   seconds. Tests of the Go helpers can use shorter ones.
@@ -144,7 +156,7 @@ Versions checked on 2026-12-28. The choice of crates, except `tokio` and `rmcp`,
 | `tokio` | 1.55 | Needed by `rmcp`. One thread, only the features that we use | 2 |
 | `reqwest` | 0.13 | HTTP and TLS. `rmcp` uses the same version, so there is only one copy | 2 |
 | `serde_json` | 1 | Messages and tool arguments | 2 |
-| `rmcp` | 3.17 | Official MCP SDK, without its default features, which include the server side | 8 |
+| `rmcp` | 3.17 | Official MCP SDK, without its default features, which include the server side | 6 |
 
 Not used **(proposed)**:
 
@@ -153,7 +165,7 @@ Not used **(proposed)**:
   exercise and show how errors work in Rust.
 
 Two choices wait for their PR. Stopping a process group needs a system call, and our own code has no
-`unsafe`, so PR 7 needs a small crate such as `nix` or `rustix`. PR 10 decides how to parse the
+`unsafe`, so PR 3 needs a small crate such as `nix` or `rustix`. PR 4 decides how to parse the
 header of a skill, with a YAML crate or by hand.
 
 ## Working on a PR
@@ -161,10 +173,10 @@ header of a skill, with a YAML crate or by hand.
 1. Start a new session with the specification, this document and the PR's row. This also keeps the
    context small.
 2. Write the tests and see them fail.
-3. The AI agent writes the code around the person's part, and explains the one or two new ideas.
-4. The person writes their part. The AI agent reviews it.
-5. Run the checks of CI locally, then review the PR.
-6. Finish the process page, and merge when the person can explain the code.
+3. The AI agent writes the code.
+4. Run the checks of CI locally. A second AI agent reviews the PR.
+5. The person checks the behavior and the decisions.
+6. Finish the process page, and merge.
 
 **The process page (proposed):** `docs/process/NN-topic.md`, committed in the same PR. It has the
 prompt, what went wrong, what the person decided, the time and the tokens. It is public, so it must
@@ -176,5 +188,5 @@ The answers change behavior, so they go into `SPEC.md`, not here.
 
 | Question | Suggestion | Needed for |
 | --- | --- | --- |
-| Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | PR 8 |
-| How does the agent cut a result inside a character of several bytes? | Before the character, so that the text stays valid UTF-8 | PR 4 |
+| Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | PR 6 |
+| How does the agent cut a result inside a character of several bytes? | Before the character, so that the text stays valid UTF-8 | PR 2 |

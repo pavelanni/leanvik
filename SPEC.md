@@ -295,6 +295,12 @@ The process is half of the story, so we record it.
    tokens.
 5. The first benchmark run is published as it is, also if it fails.
 
+**Changed on 2026-12-30:** to have a first working version early in January 2027, the exercises, the
+size limit for PRs and the rule about explaining the code are paused. MCP comes right after the first
+version, and the work on Blood starts then too. See the
+[change of plan](docs/rust-design.md#change-of-plan). The list below is the original idea, and we want
+to come back to it.
+
 **The person who reviews the code is learning Rust.** So the project is also a course:
 
 - **Simple Rust first:** no macros of our own, no `unsafe`.
