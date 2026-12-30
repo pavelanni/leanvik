@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -278,4 +279,64 @@ func TestR12_ExecStopsCommands(t *testing.T) {
 			t.Errorf("the agent took %v, want less than 3s", d)
 		}
 	})
+}
+
+// signalAgent runs the agent with these settings, sends a signal as soon as ready returns true, and checks
+// that the agent stops with an error that names the signal.
+func signalAgent(t *testing.T, config string, sig syscall.Signal, name string, ready func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
+	defer cancel()
+	p, err := start(ctx, nil, cleanEnv(), agentBin, "--config", writeConfig(t, config), "question")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !ready() && ctx.Err() == nil {
+		time.Sleep(10 * time.Millisecond)
+	}
+	sent := time.Now()
+	if err := p.cmd.Process.Signal(sig); err != nil {
+		t.Error(err)
+	}
+	got, err := p.wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(sent); d > 3*time.Second {
+		t.Errorf("the agent took %v to stop, want less than 3s", d)
+	}
+	wantTaskError(t, got, "stopped by "+name)
+	if lines, _ := stderrLines(t, got); len(lines) != 1 {
+		t.Errorf("lines on stderr = %q, want only the error before the total line", lines)
+	}
+}
+
+func TestR12_SignalStopsAgent(t *testing.T) {
+	for name, sig := range map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
+		t.Run(name+" during a command", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path, alive := alivePipe(t)
+			command := "exec 3> " + path + "; sleep 30 & echo x > ready; sleep 30"
+			m := newMockModel(t, toolReply(toolCall{"a", "exec", args(map[string]any{"command": command})}))
+			signalAgent(t, workspaceConfig(m, dir, "exec"), sig, name, func() bool {
+				_, err := os.Stat(filepath.Join(dir, "ready"))
+				return err == nil
+			})
+			if alive() {
+				t.Error("a program of the command still runs")
+			}
+		})
+		t.Run(name+" during a request", func(t *testing.T) {
+			t.Parallel()
+			slow := textReply("too late")
+			slow.delay = 8 * time.Second
+			m := newMockModel(t, slow)
+			signalAgent(t, m.config(""), sig, name, func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				return len(m.received) > 0
+			})
+		})
+	}
 }

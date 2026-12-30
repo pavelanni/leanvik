@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use agent::Agent;
+use tokio::signal::unix::{SignalKind, signal};
 
 /// Exit code for a task that failed.
 const EXIT_FAILED: u8 = 1;
@@ -59,13 +60,26 @@ fn run(agent: &mut Agent, task: String) -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| format!("starting the runtime: {error}"))?;
-    let answer = runtime.block_on(agent.run(task))?;
+    let answer = runtime.block_on(run_until_signal(agent, task))?;
 
     let end = if answer.ends_with('\n') { "" } else { "\n" };
     let mut stdout = std::io::stdout();
     write!(stdout, "{answer}{end}")
         .and_then(|()| stdout.flush())
         .map_err(|error| format!("printing the answer: {error}"))
+}
+
+/// Works on the task until there is an answer, or until a signal should stop the agent. Then `select!` drops
+/// the loop, and a running command is stopped too.
+async fn run_until_signal(agent: &mut Agent, task: String) -> Result<String, String> {
+    let on_error = |error| format!("waiting for signals: {error}");
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(on_error)?;
+    let mut terminate = signal(SignalKind::terminate()).map_err(on_error)?;
+    tokio::select! {
+        result = agent.run(task) => result,
+        _ = interrupt.recv() => Err("stopped by SIGINT".into()),
+        _ = terminate.recv() => Err("stopped by SIGTERM".into()),
+    }
 }
 
 /// Prints an error as one line. Parts of the message can come from others, so line breaks and other
