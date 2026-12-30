@@ -395,7 +395,7 @@ fn after_key<'a>(text: &'a str, key: &str) -> Option<&'a str> {
             .filter(|(code, _)| u32::from_str_radix(code, 16) == Ok(c.into()))
             .map(|(_, rest)| rest);
         rest = after_code
-            .or_else(|| escaped?.strip_prefix(c))
+            .or_else(|| escaped?.strip_prefix(if c == '\t' { 't' } else { c }))
             .or_else(|| rest.strip_prefix(c))?;
     }
     Some(rest)
@@ -450,6 +450,8 @@ mod tests {
         ] {
             assert_eq!(hide(&format!("é {text} é"), key), "é [key] é", "{text}");
         }
+        // The only control character that a header can have.
+        assert_eq!(hide(r"a\tb a\u0009b", "a\tb"), "[key] [key]");
         for text in [r"a/b", r"a\u002", r"a\u00é", r"\", "é"] {
             assert_eq!(hide(text, key), text);
         }
