@@ -33,7 +33,8 @@ What didn't change: tests before code, and all safety rules, because people will
 - **For the project:** meet the specification's "Done means" section.
 
 What would make this a failure, even if all tests pass: code that the reviewer can't explain, PRs
-too large to follow, or a cleaned-up history that hides what went wrong.
+too large to follow, or a cleaned-up history that hides what went wrong. The
+[change of plan](#change-of-plan) accepts the first two for now.
 
 All sizes and the number of PRs are estimates. We change them when we learn more.
 

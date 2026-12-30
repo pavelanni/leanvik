@@ -75,14 +75,38 @@ func TestSettings_Invalid(t *testing.T) {
 	}
 }
 
-// Someone could put the API key into the file. The error must not show it, because stderr often ends
-// up in a log.
+// Someone could put a secret into the file. The error must not show it, because stderr often ends up
+// in a log.
 func TestSettings_KeepsSecretOutOfError(t *testing.T) {
-	got := runWithConfig(t, "api_key = \"sk-secret\"\n"+minimalConfig)
-	wantUsageError(t, got, "api_key")
-	if strings.Contains(got.stderr, "sk-secret") {
-		t.Errorf("stderr = %q, want it without the value", got.stderr)
+	tests := []struct{ name, config, want string }{
+		{"unknown key", "api_key = \"sk-secret\"\n" + minimalConfig, "api_key"},
+		{"command as text", minimalConfig + "[mcp.crm]\ncommand = \"crm --key sk-secret\"\n", "line 7"},
+		{"text with the word expected", minimalConfig + "[mcp.crm]\ncommand = \"a, expected sk-secret\"\n", "line 7"},
+		{"token as a server", minimalConfig + "[mcp]\ntoken = \"sk-secret\"\n", "line 7"},
+		{"text instead of a number", "max_steps = \"sk-secret\"\n" + minimalConfig, "line 1"},
+		{"text without quotes", "api_key = sk-secret\n" + minimalConfig, "line 1"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := runWithConfig(t, tt.config)
+			wantUsageError(t, got, tt.want)
+			if strings.Contains(got.stderr, "sk-secret") {
+				t.Errorf("stderr = %q, want it without the value", got.stderr)
+			}
+		})
+	}
+}
+
+// A path doesn't have to be valid UTF-8. The file is missing, because macOS can't create such a name.
+func TestSettings_PathWithoutUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "\xffagent.toml")
+	wantUsageError(t, runAgent(t, "--config", path, "question"), "agent.toml")
+}
+
+// Wrong settings are reported without waiting for the task from stdin.
+func TestSettings_CheckedBeforeStdin(t *testing.T) {
+	path := writeConfig(t, "max_stepz = 5\n"+minimalConfig)
+	wantUsageError(t, runAgentStdin(t, "", "--config", path, "-"), "max_stepz")
 }
 
 func TestSettings_EmptyText(t *testing.T) {
@@ -143,11 +167,16 @@ func TestSettings_UnknownTool(t *testing.T) {
 		{"unknown server", "crm__find", ""},
 		{"no tool after the server", "crm__", server},
 		{"empty", "", server},
+		{"no server before the tool", "__find", server},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config := "allowed_tools = [\"" + tt.tool + "\"]\n" + minimalConfig + tt.servers
-			wantUsageError(t, runWithConfig(t, config), "allowed_tools", tt.tool)
+			got := runWithConfig(t, config)
+			wantUsageError(t, got, "allowed_tools", tt.tool)
+			if strings.Contains(got.stderr, "[mcp.]") {
+				t.Errorf("stderr = %q, want no hint about a server without a name", got.stderr)
+			}
 		})
 	}
 }
@@ -156,7 +185,8 @@ func TestSettings_UnknownTool(t *testing.T) {
 // instead of ignoring the setting. Each change that adds such a part removes its cases here.
 func TestSettings_NotSupportedYet(t *testing.T) {
 	tests := []struct{ key, config string }{
-		{"allowed_tools", "allowed_tools = [\"read_file\"]\n" + minimalConfig},
+		{"allowed_tools", "allowed_tools = [\"exec\", \"read_file\", \"write_file\"]\n" + minimalConfig},
+		{"allowed_tools", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
 		{"workspace", "workspace = \".\"\n" + minimalConfig},
 		{"skills_dir", "skills_dir = \"skills\"\n" + minimalConfig},
 		{"max_steps", "max_steps = 1\n" + minimalConfig},
@@ -165,6 +195,7 @@ func TestSettings_NotSupportedYet(t *testing.T) {
 		{"max_result_bytes", "max_result_bytes = 1024\n" + minimalConfig},
 		{"model.max_retries", minimalConfig + "max_retries = 0\n"},
 		{"mcp", minimalConfig + "[mcp.my-crm2]\nurl = \"http://localhost:9000/mcp\"\n"},
+		{"mcp", minimalConfig + "[mcp.crm]\ncommand = [\"crm\", \"--stdio\"]\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {

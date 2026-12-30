@@ -102,10 +102,12 @@ impl Config {
         }
         // The first "__" ends the server's name, because that name can't have an underscore.
         match tool.split_once("__") {
-            Some((server, _)) if !self.mcp.contains_key(server) => Err(format!(
-                "allowed_tools: {tool} needs the MCP server {server}, but there is no [mcp.{server}]"
-            )),
-            Some((_, name)) if !name.is_empty() => Ok(()),
+            Some((server, _)) if !server.is_empty() && !self.mcp.contains_key(server) => {
+                Err(format!(
+                    "allowed_tools: {tool} needs the MCP server {server}, but there is no [mcp.{server}]"
+                ))
+            }
+            Some((server, name)) if !server.is_empty() && !name.is_empty() => Ok(()),
             _ => Err(format!("allowed_tools: unknown tool \"{tool}\"")),
         }
     }
@@ -141,7 +143,8 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 }
 
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
-/// one removes this list. The other keys describe the task itself, so no version works without them.
+/// one removes this list. The keys of the model aren't here, except the retries, because this version
+/// stops before it needs a model.
 const NOT_SUPPORTED_YET: &[&str] = &[
     "allowed_tools",
     "workspace",
@@ -208,10 +211,12 @@ fn parse(text: &str) -> Result<Config, String> {
 }
 
 /// Describes an error in the TOML text, with its line if it is known.
+///
+/// Someone could put a secret into the file, and stderr often ends up in a log. So the description has
+/// the names of unknown keys, but never a value.
 fn describe(error: &toml::de::Error, text: &str) -> String {
-    // Not error.to_string(): it quotes the line from the file. If someone puts an API key there, the
-    // key would be on stderr.
-    let message = error.message();
+    // Not error.to_string(), because it quotes the line from the file.
+    let message = without_value(error.message());
     match error.span() {
         // A missing key at the top level has the empty span 0..0, so there is no line to show.
         Some(span) if span.end > 0 => {
@@ -219,8 +224,27 @@ fn describe(error: &toml::de::Error, text: &str) -> String {
             let line = 1 + before.filter(|byte| *byte == b'\n').count();
             format!("line {line}: {message}")
         }
-        _ => message.to_string(),
+        _ => message,
     }
+}
+
+/// Removes the value from a message of serde about a wrong type or value. For example,
+/// `invalid type: string "abc", expected u32` becomes `invalid type: string, expected u32`.
+fn without_value(message: &str) -> String {
+    if !message.starts_with("invalid type") && !message.starts_with("invalid value") {
+        return message.to_string();
+    }
+    // The last "expected", because the value itself could have this word in it.
+    let (found, expected) = message
+        .rsplit_once(", expected ")
+        .unwrap_or((message, "another value"));
+    // serde puts values in quotes or backticks.
+    let kind = found
+        .split(['"', '`'])
+        .next()
+        .unwrap_or_default()
+        .trim_end();
+    format!("{kind}, expected {expected}")
 }
 
 #[cfg(test)]

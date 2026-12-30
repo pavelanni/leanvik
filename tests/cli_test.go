@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -60,6 +62,9 @@ func TestCLI_WrongUsage(t *testing.T) {
 		{"config twice", []string{"--config", path, "--config", path, "question"}, "--config"},
 		{"two tasks", []string{"--config", path, "one", "two"}, "task"},
 		{"unknown option", []string{"--config", path, "--verbose"}, "--verbose"},
+		{"config with an equals sign", []string{"--config=" + path, "question"}, "--config <file>"},
+		{"help", []string{"--help"}, "--config <file> <task>"},
+		{"empty path", []string{"--config", "", "question"}, "--config"},
 		{"empty task", []string{"--config", path, ""}, "task"},
 		{"task of whitespace", []string{"--config", path, " \n"}, "task"},
 		{"task that isn't UTF-8", []string{"--config", path, "\xff"}, "UTF-8"},
@@ -94,5 +99,22 @@ func TestCLI_TaskFromStdin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			wantUsageError(t, runAgentStdin(t, tt.stdin, "--config", path, "-"), tt.want)
 		})
+	}
+}
+
+// If nobody reads stderr any more, the exit code must still be right.
+func TestCLI_ClosedStderr(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	defer func() { _ = writer.Close() }()
+
+	cmd := exec.CommandContext(t.Context(), agentBin)
+	cmd.Stderr = writer
+	_ = cmd.Run() // The exit code below shows every failure.
+	if got := cmd.ProcessState.ExitCode(); got != 2 {
+		t.Errorf("exit code = %d, want 2", got)
 	}
 }

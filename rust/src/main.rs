@@ -1,7 +1,7 @@
 mod config;
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -20,7 +20,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // An error is always one line, also if a name in the message has a line break.
-            eprintln!("error: {}", message.replace(['\n', '\r'], " "));
+            // Not eprintln, because it panics if nobody reads stderr any more.
+            let line = message.replace(['\n', '\r'], " ");
+            let _ = writeln!(std::io::stderr(), "error: {line}");
             ExitCode::from(EXIT_USAGE)
         }
     }
@@ -40,7 +42,10 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> 
     let mut task = None;
     while let Some(arg) = args.next() {
         if arg == "--config" {
-            let path = args.next().ok_or("--config needs a file")?;
+            let path = args
+                .next()
+                .filter(|path| !path.is_empty())
+                .ok_or("--config needs a file")?;
             if config.replace(PathBuf::from(path)).is_some() {
                 return Err("--config is there more than once".into());
             }
@@ -52,7 +57,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> 
         // A lone hyphen means stdin. Everything else with a hyphen could be a mistyped option.
         if text.starts_with('-') && text != "-" {
             return Err(format!(
-                "unknown option {text}. Use stdin for a task that starts with a hyphen"
+                "unknown option {text} (usage: leanvik --config <file> <task>, or - to read the task from stdin)"
             ));
         }
         if task.replace(text).is_some() {

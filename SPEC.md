@@ -21,7 +21,8 @@ leanvik --config agent.toml "Answer this question..."
 
 It works on one task and exits. With `-` as the task, it reads the task from stdin.
 
-- `--config` is required, exactly once, before or after the task.
+- `--config` is required, exactly once, before or after the task. The form `--config=agent.toml` isn't
+  supported.
 - A task that starts with a hyphen is wrong usage, so that a mistyped option doesn't become a task.
   Such a task can still come from stdin.
 - An empty task is wrong usage, also from stdin. A task with only whitespace counts as empty. Other
@@ -66,7 +67,9 @@ the file or the command line.
 | Time limit of a request to the model | 300 seconds |
 | Attempts after a temporary failure | 5 |
 
-An unknown setting is an error, so that a typing mistake can't switch off a limit.
+An unknown setting is an error, so that a typing mistake can't switch off a limit. Errors about the
+settings show only the names of keys, servers and tools, never other values from the file, because these
+could be secrets.
 
 Limits must be at least 1. Only the attempts after a temporary failure can be 0, which means no
 retries. The system prompt, the model's address and its name can't be empty, and only whitespace counts
@@ -103,7 +106,8 @@ The defaults are under [Settings](#settings). Relative paths start at the curren
 | `mcp.<server>.command` | List of texts | Program and arguments of an MCP server with stdio |
 | `mcp.<server>.token_env` | Text | Name of the environment variable with the token of this server |
 
-Each MCP server has either `url` or `command`. Its name has only letters, digits and hyphens.
+Each MCP server has either `url` or `command`, and it can't be empty. The server's name has only ASCII
+letters, digits and hyphens.
 
 ```toml
 system_prompt = "You answer questions about contracts."
