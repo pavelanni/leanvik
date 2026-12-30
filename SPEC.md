@@ -79,9 +79,9 @@ could be secrets.
 
 Limits must be at least 1. There are two exceptions: the attempts after a temporary failure can be 0, which
 means no retries, and the largest tool result must be at least 256 bytes, because its markers need some
-space. The workspace and the skills folder must be existing folders, and their paths can't be empty. The system prompt, the model's
-address and its name can't be empty, and only whitespace counts as empty. The model's address starts with
-`http://` or `https://`. It can't have a user, a password, a `?` or a `#`.
+space. The workspace and the skills folder must be existing folders, and their paths can't be empty. The
+system prompt, the model's address and its name can't be empty, and only whitespace counts as empty. The
+model's address starts with `http://` or `https://`. It can't have a user, a password, a `?` or a `#`.
 
 A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
 message that has the name. Most likely it is a typing mistake, and the model would miss a tool
@@ -265,8 +265,8 @@ Each rule is one test or more.
   MCP servers in their environment. An MCP server with stdio gets only its own token.
 - **R14 Large files:** `read_file` returns pages, and says how to get the next one.
 - **R15 File access:** `read_file` and `write_file` stay inside the workspace, also with symbolic
-  links. The skills folder is a second place, for reading only. Relative paths always start in the
-  workspace.
+  links. The skills folder is a second place, for reading only, also if it is inside the workspace.
+  Relative paths always start in the workspace.
 
 ### MCP
 
@@ -292,6 +292,8 @@ Each rule is one test or more.
     and hidden folders are ignored.
   - If `SKILL.md` is a link to a place outside of the skills folder, that is a warning too, because the model
     couldn't read it (R15).
+  - The header must end within the first 64 KiB of the file, and it can't have YAML aliases, because they
+    could fill the memory. The path can't have control characters, such as a line break.
 - **R22 No `read_file`, no skills:** a skills folder without this tool is an error in the settings.
 
 ## Lessons behind these rules

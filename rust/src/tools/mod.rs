@@ -131,7 +131,9 @@ impl Tools {
                 parse(arguments)?,
                 self.max_result_bytes,
             ),
-            "write_file" => files::write_file(&self.workspace, parse(arguments)?),
+            "write_file" => {
+                files::write_file(&self.workspace, self.skills.as_deref(), parse(arguments)?)
+            }
             _ => Err(format!("{name} isn't supported yet")),
         }
     }

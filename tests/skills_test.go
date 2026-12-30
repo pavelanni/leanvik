@@ -48,14 +48,13 @@ func skillLine(t *testing.T, skills, folder, name, description string) string {
 
 func TestR18_PromptListsSkills(t *testing.T) {
 	skills := t.TempDir()
-	createSkill(t, skills, "tables", "name: tables\ndescription: Makes tables.")
+	createSkill(t, skills, "a", "name: tables\ndescription: Makes tables.")
 	createSkill(t, skills, "report", "name: report\ndescription: Writes reports.")
-	prompt, got := runWithSkills(t, skills)
-	wantWarnings(t, got, 0)
+	prompt, _ := runWithSkills(t, skills)
 
 	rest, ok := strings.CutPrefix(prompt, systemPrompt)
 	first := strings.Index(rest, skillLine(t, skills, "report", "report", "Writes reports."))
-	second := strings.Index(rest, skillLine(t, skills, "tables", "tables", "Makes tables."))
+	second := strings.Index(rest, skillLine(t, skills, "a", "tables", "Makes tables."))
 	if !ok || first < 0 || second < first {
 		t.Errorf("prompt = %q, want the prompt from the settings, then report, then tables", prompt)
 	}
@@ -103,6 +102,7 @@ func TestR20_Descriptions(t *testing.T) {
 		"line by line":    {"name: x\ndescription: |\n  Writes\n  reports.", "Writes reports."},
 		"plain, two":      {"name: x\ndescription: Writes\n  reports.", "Writes reports."},
 		"Windows":         {"name: x\r\ndescription: >\r\n  Writes\r\n  reports.\r", "Writes reports."},
+		"byte order mark": {"", "Hi."},
 		"comment":         {"# A comment\nname: x # another\ndescription: Writes reports. # more", "Writes reports."},
 		"control":         {`name: x` + "\n" + `description: "Writes\e reports."`, "Writes reports."},
 		"other fields":    {"license: MIT\nmetadata:\n  a: [1, {b: 2}]\n  name: y\nname: x\nallowed-tools: Bash(git:*) Read\ndescription: Writes reports.", "Writes reports."},
@@ -112,6 +112,9 @@ func TestR20_Descriptions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			skills := t.TempDir()
 			createSkill(t, skills, "x", tt.header)
+			if name == "byte order mark" {
+				createFile(t, filepath.Join(skills, "x", "SKILL.md"), "\ufeff---\nname: x\ndescription: Hi.\n---\n")
+			}
 			prompt, got := runWithSkills(t, skills)
 			wantWarnings(t, got, 0)
 			if line := skillLine(t, skills, "x", "x", tt.want); !strings.Contains(prompt, line) {
@@ -139,6 +142,8 @@ func TestR21_InvalidSkills(t *testing.T) {
 		"header not closed": {file("---\nname: bad\ndescription: Bad.\n"), "header"},
 		"not YAML":          {file("---\nname: bad\ndescription: Use when: secret\n---\n"), "line 3"},
 		"a list":            {file("---\n- bad\n---\n"), "missing name"},
+		"aliases":           {file("---\nname: bad\ndescription: &a Bad.\nmore: [*a, *a]\n---\n"), "alias"},
+		"late end":          {file("---\nname: bad\ndescription: Bad.\n" + strings.Repeat("# x\n", 20_000) + "---\n"), "header"},
 		"no file":           {func(*testing.T, string) {}, "No such file"},
 		"a folder":          {createFolder, "not a regular file"},
 		"named pipe": {func(t *testing.T, path string) {
@@ -190,6 +195,31 @@ func TestR21_OtherName(t *testing.T) {
 	}
 }
 
+// A line break in the path would split the line in the prompt.
+func TestR21_FolderWithLineBreak(t *testing.T) {
+	skills := t.TempDir()
+	createSkill(t, skills, "a\nb", "name: x\ndescription: X.")
+	prompt, got := runWithSkills(t, skills)
+	wantWarnings(t, got, 1, "path")
+	if prompt != systemPrompt {
+		t.Errorf("prompt = %q, want no skills", prompt)
+	}
+}
+
+// Only the header counts, however large the file is.
+func TestR21_LargeSkill(t *testing.T) {
+	skills := t.TempDir()
+	createSkill(t, skills, "x", "name: x\ndescription: X.")
+	if err := os.Truncate(filepath.Join(skills, "x", "SKILL.md"), 200<<20); err != nil {
+		t.Fatal(err)
+	}
+	_, got := runWithSkills(t, skills)
+	wantWarnings(t, got, 0)
+	if got.maxRSS > 100<<20 {
+		t.Errorf("the agent used %d MiB, want less than 100", got.maxRSS>>20)
+	}
+}
+
 func TestR21_IgnoresOtherFiles(t *testing.T) {
 	skills := t.TempDir()
 	createFile(t, filepath.Join(skills, "README.md"), "Our skills")
@@ -210,8 +240,9 @@ func TestR21_ConfigMapLinks(t *testing.T) {
 	createLink(t, filepath.Join("..data", "report"), filepath.Join(skills, "report"))
 	prompt, got := runWithSkills(t, skills)
 	wantWarnings(t, got, 0)
-	if !strings.Contains(prompt, "- report: Writes reports. File: ") {
-		t.Errorf("prompt = %q, want the skill report", prompt)
+	// Not the path in ..2027, because that folder can disappear during a task.
+	if line := skillLine(t, skills, "report", "report", "Writes reports."); !strings.Contains(prompt, line) {
+		t.Errorf("prompt = %q, want it to contain %q", prompt, line)
 	}
 }
 
@@ -258,6 +289,28 @@ func TestR15_SkillsAreReadOnly(t *testing.T) {
 	}
 	wantFile(t, path, string(before))
 	wantNoFile(t, path+"2")
+}
+
+// With the default workspace, a skills folder next to the settings is inside of it.
+func TestR15_SkillsInWorkspaceAreReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	skills := filepath.Join(dir, "skills")
+	createFolder(t, skills)
+	createSkill(t, skills, "report", "name: report\ndescription: Writes reports.")
+	createLink(t, "skills", filepath.Join(dir, "link"))
+	m := newMockModel(t,
+		toolReply(write("a", "skills/report/SKILL.md", "x"), write("b", "skills/new/SKILL.md", "x"), write("c", "link/x", "x"), write("d", "skills2", "x")),
+		textReply("done"))
+	got := runWithConfig(t, fmt.Sprintf("skills_dir = %q\n", skills)+workspaceConfig(m, dir, "read_file", "write_file"))
+	wantAnswer(t, got, "done\n")
+	results := toolResults(t, m.request(t, 1))
+	for _, r := range results[:3] {
+		wantFailedCall(t, r.text, "skills folder")
+	}
+	wantFile(t, filepath.Join(skills, "report", "SKILL.md"), "---\nname: report\ndescription: Writes reports.\n---\n\nThe instructions.\n")
+	wantNoFile(t, filepath.Join(skills, "new"))
+	wantNoFile(t, filepath.Join(skills, "x"))
+	wantFile(t, filepath.Join(dir, "skills2"), "x")
 }
 
 func TestR15_SkillsStayInside(t *testing.T) {

@@ -187,6 +187,7 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 		"status 200, wrong type": {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
 		"status 200, only text":  {key, reply{body: `"wrong key ` + key + `"`}},
 		"escaped slash":          {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
+		"quote in the key":       {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "wrong key ab\"cd-1234567890"}`}},
 		"space after the key":    {key + " ", openAIError(401, "wrong key '"+key+"'")},
 	} {
 		t.Run(name, func(t *testing.T) {

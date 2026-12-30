@@ -337,7 +337,11 @@ impl Client {
         if let Some(key) = &self.api_key
             && key.len() >= MIN_SECRET_BYTES
         {
-            message = message.replace(key, "[key]");
+            // In JSON, some characters have a backslash before them.
+            let escaped = json!(key).to_string();
+            message = message
+                .replace(escaped.trim_matches('"'), "[key]")
+                .replace(key, "[key]");
         }
         message.chars().take(MAX_ERROR_CHARS).collect()
     }

@@ -2,15 +2,19 @@
 //!
 //! Only the header of each `SKILL.md` is read here. The model reads the rest with `read_file`.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::parser::{Event, Parser};
+use yaml_rust2::{ScanError, Yaml, YamlLoader};
 
 use crate::tools::check_regular;
 
 /// The start and the end of the header.
 const SEPARATOR: &str = "---";
+/// The header has to end in this part of the file. We never read more of it.
+const MAX_HEADER_BYTES: u64 = 64 * 1024;
 
 /// What we found in the skills folder.
 pub struct Skills {
@@ -25,7 +29,7 @@ pub struct Skill {
     name: String,
     description: String,
     /// The absolute path of `SKILL.md`.
-    path: PathBuf,
+    path: String,
 }
 
 /// Reads the headers of all skills. An error means that the setting is wrong. A problem with one skill is only
@@ -77,6 +81,11 @@ pub fn load(dir: &Path) -> Result<Skills, String> {
 /// Reads the header of one skill. Errors start with `shown`.
 fn read(folder: &Path, path: &Path, shown: &str) -> Result<Skill, String> {
     let in_file = |message: String| format!("{shown}: {message}");
+    // Another path couldn't be in one line of the system prompt.
+    let text_path = path
+        .to_str()
+        .filter(|path| !path.contains(char::is_control))
+        .ok_or_else(|| in_file("the path has a line break or another invalid character".into()))?;
     check_regular(path, shown)?;
     let target = path
         .canonicalize()
@@ -87,12 +96,14 @@ fn read(folder: &Path, path: &Path, shown: &str) -> Result<Skill, String> {
             "the link leads outside of the skills folder".into(),
         ));
     }
-    let bytes = fs::read(&target).map_err(|error| in_file(error.to_string()))?;
+    let mut bytes = Vec::new();
+    File::open(&target)
+        .and_then(|file| file.take(MAX_HEADER_BYTES).read_to_end(&mut bytes))
+        .map_err(|error| in_file(error.to_string()))?;
     let text = String::from_utf8_lossy(&bytes);
     let header =
         header(&text).ok_or_else(|| in_file("no header between two lines with ---".into()))?;
-    let documents = YamlLoader::load_from_str(header)
-        .map_err(|error| in_file(format!("the header: {error}")))?;
+    let documents = load_yaml(header).map_err(|error| in_file(format!("the header: {error}")))?;
     let field = |name: &str| {
         documents
             .first()
@@ -104,7 +115,7 @@ fn read(folder: &Path, path: &Path, shown: &str) -> Result<Skill, String> {
     Ok(Skill {
         name: field("name")?,
         description: field("description")?,
-        path: path.to_path_buf(),
+        path: text_path.to_string(),
     })
 }
 
@@ -125,6 +136,20 @@ fn header(text: &str) -> Option<&str> {
         end += line.len();
     }
     None
+}
+
+/// Parses the header, but refuses aliases. Each one becomes a copy, so a few lines could fill the memory.
+fn load_yaml(header: &str) -> Result<Vec<Yaml>, ScanError> {
+    let mut parser = Parser::new_from_str(header);
+    loop {
+        match parser.next_token()? {
+            (Event::Alias(_), mark) => {
+                return Err(ScanError::new(mark, "an alias isn't allowed"));
+            }
+            (Event::StreamEnd, _) => return YamlLoader::load_from_str(header),
+            _ => {}
+        }
+    }
 }
 
 /// Returns a value as one line, because line breaks could mess up the list in the system prompt. A name such as
@@ -160,9 +185,7 @@ read_file before you start. Paths in a skill are relative to its folder.
     for skill in skills {
         text.push_str(&format!(
             "- {}: {} File: {}\n",
-            skill.name,
-            skill.description,
-            skill.path.display()
+            skill.name, skill.description, skill.path
         ));
     }
     text

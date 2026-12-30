@@ -153,9 +153,20 @@ fn after_end(path: &str, lines: u64) -> String {
     format!("{path}: offset is after the end, the file has {lines} {word}")
 }
 
-pub fn write_file(workspace: &Path, args: WriteArgs) -> Result<String, String> {
+pub fn write_file(
+    workspace: &Path,
+    skills: Option<&Path>,
+    args: WriteArgs,
+) -> Result<String, String> {
     let in_path = |error: std::io::Error| format!("{}: {error}", args.path);
     let path = resolve(workspace, None, &args.path)?;
+    // The skills folder can be inside the workspace. Changed skills would change later tasks.
+    if skills.is_some_and(|skills| path.starts_with(skills)) {
+        return Err(format!(
+            "{}: the skills folder is only for reading",
+            args.path
+        ));
+    }
     if path.exists() {
         check_regular(&path, &args.path)?;
     }
