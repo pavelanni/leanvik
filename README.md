@@ -118,7 +118,7 @@ The Rust version uses few crates, and each one needs a reason:
 | `toml` | Reads the format of the settings file |
 | `reqwest` | HTTP and TLS for the requests to the model |
 | `serde_json` | Messages and the arguments of tool calls |
-| `tokio` | The runtime that `reqwest` needs. It also starts commands and waits for signals. We use it with one thread |
+| `tokio` | The runtime that `reqwest` needs. It also starts commands and waits for signals |
 | `rustix` | Stops all programs of a command at once, without `unsafe` in our code |
 
 These crates need others, about 100 in total on macOS. Most of them came with HTTP and TLS.

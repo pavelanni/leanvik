@@ -39,9 +39,15 @@ The AI agent tried the risky part, stopping programs, in a small prototype on ma
 - **A failing test left an endless program behind.** The test for programs that ignore signals used an
   endless loop. When it failed, as planned, before the code existed, nobody stopped the loop. Now it is a
   program that ends by itself.
-- **One line has no test.** After a command ends, the agent reads what is still in the pipe. We removed this
-  line on purpose, and no test failed. The AI agent tried twice to force this moment from outside, without
-  success. So it kept the line and removed the useless test.
+- **One line had no test.** After a command ends, the agent reads what is still in the pipe. We removed this
+  line on purpose, and no test failed. The AI agent tried twice to force this moment from outside, and gave
+  up. The second AI agent found a way: the command pauses the agent, prints, and ends before the agent
+  continues.
+- **The new signal handling made one case worse.** If nobody read the agent's output, it ignored `SIGINT` and
+  `SIGTERM`, because its only thread was waiting. Before this PR, these signals ended it at once. The second AI
+  agent found this too. Now a second thread waits for signals.
+- **The agent waited for a name server after a signal.** With an unreachable one, it ended only after 9
+  seconds in our test. Container tools often lose patience after 10. Now it ends at once.
 
 ## What the person decided
 
@@ -63,4 +69,5 @@ The agent ran in a container, because `exec` was allowed:
 | Run `sleep 60` with a time limit of 5 seconds | Stopped after 5 seconds, and the model said so |
 
 We also broke the program on purpose in 10 ways, for example without the process group. The tests caught 9
-of them. The last one is the line without a test, see above.
+of them, and the last one after the review, see above. The wait for the name server has no test, because it
+needs a special network. We checked it by hand in a container.

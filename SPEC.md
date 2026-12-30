@@ -193,7 +193,8 @@ total steps=2 input_tokens=8210 output_tokens=342 seconds=6.20
 - `tool` is the name that the model used. Each character that isn't visible ASCII becomes `?`, and so does
   an empty name. Only the first 100 characters are shown.
 - After `SIGINT` or `SIGTERM`, the error is `stopped by SIGINT` or `stopped by SIGTERM`. A tool call that was
-  stopped has no line. Other signals, such as `SIGHUP`, aren't handled.
+  stopped has no line. If nobody reads the output, the agent can't print these lines. It still ends after
+  about one second. Other signals, such as `SIGHUP`, aren't handled.
 - The `total` line is always the last one, also with exit code 1. With exit code 2, there is only an
   `error:` line, because no task started.
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -157,6 +158,24 @@ func TestR09_ExecCutsLargeOutput(t *testing.T) {
 				t.Errorf("result = %q, want no character that is cut", text)
 			}
 		})
+	}
+}
+
+// The shell can end while its last output is still in the pipe. To get this often, the command pauses the
+// agent, and a program in the background continues it after the shell has ended. One call can still work by
+// chance, so there are 15.
+func TestR07_ExecKeepsLastOutput(t *testing.T) {
+	const command = "(sleep 0.2; kill -CONT $PPID) >/dev/null 2>&1 & kill -STOP $PPID; echo hi"
+	var calls []toolCall
+	for i := range 15 {
+		calls = append(calls, toolCall{strconv.Itoa(i), "exec", args(map[string]any{"command": command})})
+	}
+	m := newMockModel(t, toolReply(calls...), textReply("done"))
+	wantAnswer(t, runWithConfig(t, workspaceConfig(m, t.TempDir(), "exec")), "done\n")
+	for _, got := range toolResults(t, m.request(t, 1)) {
+		if want := "hi\n[exit code: 0]"; got.text != want {
+			t.Errorf("result %s = %q, want %q", got.id, got.text, want)
+		}
 	}
 }
 
@@ -337,6 +356,42 @@ func TestR12_SignalStopsAgent(t *testing.T) {
 				defer m.mu.Unlock()
 				return len(m.received) > 0
 			})
+		})
+	}
+}
+
+// Nobody reads the answer, so the agent waits in the middle of printing it. A signal must still end it.
+func TestR12_SignalStopsBlockedAgent(t *testing.T) {
+	for name, sig := range map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMockModel(t, textReply(strings.Repeat("a", 1<<20)))
+			ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, agentBin, "--config", writeConfig(t, m.config("")), "question")
+			cmd.Env = cleanEnv()
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			// The first byte shows that the agent has started to print. The rest doesn't fit into the pipe.
+			if _, err := stdout.Read(make([]byte, 1)); err != nil {
+				t.Error(err)
+			}
+			sent := time.Now()
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Error(err)
+			}
+			_ = cmd.Wait()
+			if code := cmd.ProcessState.ExitCode(); code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if d := time.Since(sent); d > 4*time.Second {
+				t.Errorf("the agent took %v to stop, want less than 4s", d)
+			}
 		})
 	}
 }

@@ -179,6 +179,12 @@ Not used **(proposed)**:
 `reqwest` reads the certificates of the system when the agent starts, also for an address with `http://`. So
 the container image in PR 5 needs the package `ca-certificates`.
 
+The image also needs a small init process such as `tini`. Programs that `exec` stops in the background become
+children of process 1. If that is the agent, nobody removes them from the process table.
+
+The loop runs in one thread. Since PR 3, there is a second one that only waits for `SIGINT` and `SIGTERM`,
+because the first one can't react while nobody reads its output.
+
 Stopping a process group needs a system call, and our own code has no `unsafe`. So PR 3 added `rustix`. The
 crate `nix` would work too, but it has more parts that we don't use.
 
