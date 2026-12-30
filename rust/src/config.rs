@@ -67,6 +67,7 @@ impl Config {
                 return Err(format!("{key} is empty"));
             }
         }
+        check_base_url(&self.model.base_url)?;
         // model.max_retries isn't here, because 0 is useful there: no retries.
         let limits = [
             ("max_steps", u64::from(self.max_steps)),
@@ -113,6 +114,25 @@ impl Config {
     }
 }
 
+/// Checks the form of the model's address. The error never shows it, because it could have a password.
+fn check_base_url(text: &str) -> Result<(), String> {
+    let problem = match reqwest::Url::parse(text) {
+        Err(error) => error.to_string(),
+        // "localhost:8000" is valid, but with the scheme "localhost".
+        Ok(url) if !matches!(url.scheme(), "http" | "https") => {
+            "it must start with http:// or https://".into()
+        }
+        Ok(url) if !url.username().is_empty() || url.password().is_some() => {
+            "it can't have a user or password".into()
+        }
+        Ok(url) if url.query().is_some() || url.fragment().is_some() => {
+            "it can't have a ? or #".into()
+        }
+        Ok(_) => return Ok(()),
+    };
+    Err(format!("model.base_url: {problem}"))
+}
+
 /// Checks one MCP server:
 ///
 /// - Its name has at least one character, and only ASCII letters, digits and hyphens.
@@ -143,8 +163,7 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 }
 
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
-/// one removes this list. The keys of the model aren't here, except the retries, because this version
-/// stops before it needs a model.
+/// one removes this list.
 const NOT_SUPPORTED_YET: &[&str] = &[
     "allowed_tools",
     "workspace",

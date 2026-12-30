@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,9 +70,10 @@ type result struct {
 	exitCode int
 }
 
-// run starts bin with stdin as its input, and waits until it ends. An exit code other than 0 is a result, not an error. A
-// process that still has the output open afterwards is an error.
-func run(ctx context.Context, stdin io.Reader, bin string, args ...string) (result, error) {
+// run starts bin with this input and environment, and waits until it ends. If env is nil, the program
+// gets the environment of the tests. An exit code other than 0 is a result, not an error. A process
+// that still has the output open afterwards is an error.
+func run(ctx context.Context, stdin io.Reader, env []string, bin string, args ...string) (result, error) {
 	stdout, err := newCapture()
 	if err != nil {
 		return result{}, err
@@ -84,6 +86,7 @@ func run(ctx context.Context, stdin io.Reader, bin string, args ...string) (resu
 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdin = stdin
+	cmd.Env = env
 	cmd.Stdout = stdout.writer
 	cmd.Stderr = stderr.writer
 	runErr := cmd.Run()
@@ -155,15 +158,35 @@ func runAgent(t *testing.T, args ...string) result {
 	return runAgentStdin(t, "", args...)
 }
 
-// runAgentStdin runs the program to test, and fails the test if it doesn't end in time.
+// runAgentStdin runs the program to test with this text as stdin.
 func runAgentStdin(t *testing.T, stdin string, args ...string) result {
+	t.Helper()
+	return runAgentWith(t, stdin, nil, args...)
+}
+
+// runAgentWith runs the program to test with this text as stdin and additional environment variables,
+// and fails the test if it doesn't end in time.
+func runAgentWith(t *testing.T, stdin string, env []string, args ...string) result {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
 	defer cancel()
 
-	got, err := run(ctx, strings.NewReader(stdin), agentBin, args...)
+	got, err := run(ctx, strings.NewReader(stdin), append(cleanEnv(), env...), agentBin, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return got
+}
+
+// cleanEnv returns the environment of the tests without the variables that change what the agent does:
+// a real API key, and proxies, which could get the requests to the mock servers.
+func cleanEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(variable string) bool {
+		name, _, _ := strings.Cut(variable, "=")
+		switch strings.ToUpper(name) {
+		case "LLM_API_KEY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+			return true
+		}
+		return false
+	})
 }

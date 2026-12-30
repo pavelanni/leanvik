@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// notYet is in every error about a part of the agent that doesn't exist yet. Until the agent can
-// answer a question, such an error is how a test sees that the input itself was accepted.
+// notYet is in every error about a setting that needs a part of the agent that doesn't exist yet.
 const notYet = " yet"
 
 // errorLine checks the result of wrong usage or settings: exit code 2, and one error line that has
@@ -77,14 +76,20 @@ func TestCLI_WrongUsage(t *testing.T) {
 }
 
 func TestCLI_AcceptsBothOrders(t *testing.T) {
-	path := writeConfig(t, minimalConfig)
-	wantNotYet(t, runAgent(t, "--config", path, "question"))
-	wantNotYet(t, runAgent(t, "question", "--config", path))
+	m := newMockModel(t, textReply("42"), textReply("42"))
+	path := writeConfig(t, m.config(""))
+	wantAnswer(t, runAgent(t, "--config", path, "question"), "42\n")
+	wantAnswer(t, runAgent(t, "question", "--config", path), "42\n")
 }
 
 func TestCLI_TaskFromStdin(t *testing.T) {
-	path := writeConfig(t, minimalConfig)
-	wantNotYet(t, runAgentStdin(t, "question\n", "--config", path, "-"))
+	m := newMockModel(t, textReply("42"))
+	path := writeConfig(t, m.config(""))
+	wantAnswer(t, runAgentStdin(t, "question\n", "--config", path, "-"), "42\n")
+	messages := m.request(t, 0).body["messages"].([]any)
+	if got := messages[1].(map[string]any)["content"]; got != "question\n" {
+		t.Errorf("task = %q, want it unchanged", got)
+	}
 
 	tests := []struct {
 		name  string
@@ -116,5 +121,24 @@ func TestCLI_ClosedStderr(t *testing.T) {
 	_ = cmd.Run() // The exit code below shows every failure.
 	if got := cmd.ProcessState.ExitCode(); got != 2 {
 		t.Errorf("exit code = %d, want 2", got)
+	}
+}
+
+// If the answer can't be printed, the task failed.
+func TestCLI_ClosedStdout(t *testing.T) {
+	m := newMockModel(t, textReply("42"))
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	defer func() { _ = writer.Close() }()
+
+	cmd := exec.CommandContext(t.Context(), agentBin, "--config", writeConfig(t, m.config("")), "question")
+	cmd.Env = cleanEnv()
+	cmd.Stdout = writer
+	_ = cmd.Run() // The exit code below shows every failure.
+	if got := cmd.ProcessState.ExitCode(); got != 1 {
+		t.Errorf("exit code = %d, want 1", got)
 	}
 }

@@ -30,9 +30,12 @@ It works on one task and exits. With `-` as the task, it reads the task from std
 
 | Output | Content |
 | --- | --- |
-| stdout | Only the final answer |
+| stdout | Only the final answer, with a line break at the end |
 | stderr | One line per tool call: tool name, seconds, size of the result. No contents by default |
 | Exit code | 0: final answer. 1: the task failed. 2: wrong usage or settings |
+
+The agent adds the line break only if the answer doesn't end with one. If it can't print the answer, the
+task failed.
 
 The last line on stderr has the totals: steps, tokens, seconds. The exact formats are under
 [Interface](#interface).
@@ -73,7 +76,8 @@ could be secrets.
 
 Limits must be at least 1. Only the attempts after a temporary failure can be 0, which means no
 retries. The system prompt, the model's address and its name can't be empty, and only whitespace counts
-as empty.
+as empty. The model's address starts with `http://` or `https://`. It can't have a user, a password, a `?`
+or a `#`.
 
 A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
 message that has the name. Most likely it is a typing mistake, and the model would miss a tool
@@ -122,8 +126,10 @@ url = "http://localhost:9000/mcp"
 token_env = "CRM_TOKEN"
 ```
 
-The API key is in the environment variable `LLM_API_KEY`. If it isn't set, the agent sends no
-`Authorization` header, because local model servers often need no key.
+The API key is in the environment variable `LLM_API_KEY`. If it isn't set or empty, the agent sends no
+`Authorization` header, because local model servers often need no key. A key that can't be in a header,
+for example with a line break, is an error with exit code 2. No error shows the key, also if the model
+server repeats it.
 
 `token_env` is optional. A server with `url` gets the token as `Authorization: Bearer <token>`. A
 server with `command` gets the variable in its environment, under the same name. If `token_env`
@@ -179,13 +185,14 @@ Each rule is one test or more.
 
 - **R1 Failed requests:** retry 429, 5xx and failed connections, also timeouts while connecting.
   Wait longer each time, and respect `Retry-After`. Don't retry if the request was sent and then
-  timed out.
+  timed out. Don't follow redirects, because they could send the messages to another server.
 - **R2 Cut-off answers:** if the model reached its output limit, never run a half-written tool call.
   Run no tool call of that answer, and return an error for each one, so that the model can try again
   with a shorter call. Ask the model to continue a cut-off text, and keep the part that is already
   there. Both count as steps.
 - **R3 Reasoning:** if the server returned the model's reasoning, send it back within the task.
-- **R4 Empty answers:** an answer without text and without tool calls is an error, not a result.
+- **R4 Empty answers:** an answer without text and without tool calls is an error, not a result. Only
+  whitespace counts as no text.
 
 ### Loop and tools
 
