@@ -68,7 +68,7 @@ Each PR adds the tests for its rules before the code.
 | --- | --- | --- | --- |
 | 0 | Toolchain, CI, Go test setup | None | Cargo project |
 | 1 | Command line and settings | None, see "Settings" in the specification | `Result`, `serde` |
-| 2 | Model, loop, `read_file` and `write_file` | R4 to R10, R14, R15 | `async`, enums, paths, UTF-8 |
+| 2 | Model, loop, `read_file` and `write_file` | R4 to R10, R14, R15. R7 without the exit code, R8 without MCP | `async`, enums, paths, UTF-8 |
 | 3 | `exec` | R7, R9, R11, R12, R13 | Processes, pipes, `select!`, signals |
 | 4 | Retries, cut-off answers, skills | R1, R2, R3, R15, R18 to R22 | Error types, parsing |
 | 5 | Container image, instructions, an example task | None | Release builds |
