@@ -226,7 +226,8 @@ Each rule is one test or more.
     break, the request to continue says that the next one may have to start with it.
   - An answer with text and tool calls counts as a tool call. The final answer never has text from before a
     tool call.
-  - A cut-off answer without text and without tool calls is an error.
+  - A cut-off answer without text and without tool calls is an error. If the model sends no text when it
+    should continue, R4 applies: the task fails, because the first part could be only half an answer.
 - **R3 Reasoning:** if the server returned the model's reasoning, send it back within the task. It can be
   in the fields `reasoning_content`, `reasoning` and `reasoning_details`. The agent returns them unchanged,
   under the same name. They never count as text.

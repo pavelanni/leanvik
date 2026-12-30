@@ -100,6 +100,18 @@ We didn't change the fifth: a file in the workspace can be a hard link to a file
 would change both. The model can't create such a link with `write_file`, so somebody has to prepare it on
 purpose.
 
+## Review by another model
+
+CodeRabbit had reached its limit, so the person asked GLM-5.3 for a review of all changes. It tried about 600
+inputs against the program and found two problems that the reviews before it had missed:
+
+- **Half an answer could look complete.** If the model sent nothing when it should continue a cut-off answer,
+  the agent printed the first part as the result. This was an exception in the plan, but not in the
+  specification, so the two disagreed. The person decided that it is an error. In our tries with a real model,
+  this happened once in 80.
+- **The API key could still appear in an error,** if the server wrote some of its characters in an escaped form.
+  Now the agent compares one character after the other, instead of searching for fixed forms.
+
 ## Time and tokens
 
 | Session | Working time | New input tokens | Cached input tokens | Output tokens |
@@ -107,5 +119,6 @@ purpose.
 | PR 4, with the plan and the review by the second AI agent | 31 minutes | 365,545 | 8,563,484 | 111,339 |
 
 The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted
-as in [PR 0](00-setup.md#time-and-tokens), until just before this section was written. The tokens of the
+as in [PR 0](00-setup.md#time-and-tokens), until the review by the second AI agent. The later reviews and
+their fixes aren't included. The tokens of the
 model that the agent used in the test aren't included.

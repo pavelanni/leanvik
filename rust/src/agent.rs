@@ -96,14 +96,16 @@ impl Agent {
             }
 
             let part = answer.content.unwrap_or_default();
-            if cut_off && part.trim().is_empty() {
-                return Err("the model reached its output limit without an answer".into());
+            // Also after a cut-off part, because we can't know whether that part was the whole answer.
+            if part.trim().is_empty() {
+                return Err(if cut_off {
+                    "the model reached its output limit without an answer".into()
+                } else {
+                    "the model's answer is empty".into()
+                });
             }
             text.push_str(&part);
             if !cut_off {
-                if text.trim().is_empty() {
-                    return Err("the model's answer is empty".into());
-                }
                 return Ok(text);
             }
             let request = if part.ends_with(char::is_whitespace) {

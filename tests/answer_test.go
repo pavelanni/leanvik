@@ -43,10 +43,15 @@ func TestR02_ContinuesText(t *testing.T) {
 	}
 }
 
-// The limit can be exactly at the end of the text, so the model has nothing to add.
-func TestR02_NothingToAdd(t *testing.T) {
-	m := newMockModel(t, answer("length", "42"), textReply(""))
-	wantAnswer(t, runWithConfig(t, m.config("")), "42\n")
+// The model can stop here although a part of the answer is still missing. So the first part alone isn't a
+// result.
+func TestR04_EmptyEndOfCutOffText(t *testing.T) {
+	for name, content := range map[string]any{"null": nil, "empty": "", "whitespace": " \n"} {
+		t.Run(name, func(t *testing.T) {
+			m := newMockModel(t, answer("length", "The answer"), answer("stop", content))
+			wantTaskError(t, runWithConfig(t, m.config("")), "empty")
+		})
+	}
 }
 
 func TestR02_NoText(t *testing.T) {
