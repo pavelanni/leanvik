@@ -147,7 +147,7 @@ func TestModel_ErrorResponses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)
-			got := runWithConfig(t, m.config(""))
+			got := runWithConfig(t, m.config("")+noRetries)
 			wantTaskError(t, got, tt.want...)
 			if strings.Contains(got.stderr, `"error"`) {
 				t.Errorf("stderr = %q, want only the message from the JSON", got.stderr)
@@ -158,7 +158,7 @@ func TestModel_ErrorResponses(t *testing.T) {
 
 func TestModel_LongErrorIsCut(t *testing.T) {
 	m := newMockModel(t, reply{status: 500, body: strings.Repeat("é", 100_000)})
-	got := runWithConfig(t, m.config(""))
+	got := runWithConfig(t, m.config("")+noRetries)
 	wantTaskError(t, got, "500")
 	if len(got.stderr) > 3000 {
 		t.Errorf("stderr has %d bytes, want a short message", len(got.stderr))
@@ -187,13 +187,15 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 		"status 200, wrong type": {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
 		"status 200, only text":  {key, reply{body: `"wrong key ` + key + `"`}},
 		"escaped slash":          {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
+		"quote in the key":       {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "wrong key ab\"cd-1234567890"}`}},
+		"escaped, only text":     {`ab"/d-1234567890`, reply{status: 401, body: `wrong key ab\u0022\u002Fd-1234567890 and ab\"\/d-1234567890`}},
 		"space after the key":    {key + " ", openAIError(401, "wrong key '"+key+"'")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)
 			got := runWithKey(t, m.config(""), tt.key)
 			wantTaskError(t, got, "[key]")
-			if strings.Contains(got.stderr, "cd-1234567890") {
+			if strings.Contains(got.stderr, "d-1234567890") {
 				t.Errorf("stderr = %q, want it without the key", got.stderr)
 			}
 		})
@@ -230,7 +232,7 @@ func TestModel_NotReachable(t *testing.T) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 
-	got := runWithConfig(t, strings.Replace(minimalConfig, "localhost:8000", address, 1))
+	got := runWithConfig(t, strings.Replace(minimalConfig, "localhost:8000", address, 1)+noRetries)
 	wantTaskError(t, got, "model server", "refused")
 	if !strings.Contains(got.stderr, "total steps=0 ") {
 		t.Errorf("stderr = %q, want 0 steps", got.stderr)
@@ -238,6 +240,7 @@ func TestModel_NotReachable(t *testing.T) {
 }
 
 func TestModel_Timeout(t *testing.T) {
+	t.Parallel()
 	m := newMockModel(t, reply{delay: 5 * time.Second})
 	wantTaskError(t, runWithConfig(t, m.config("")+"timeout_seconds = 1\n"), "timed out")
 }
@@ -255,12 +258,6 @@ func TestR04_EmptyAnswer(t *testing.T) {
 			wantTaskError(t, runWithConfig(t, m.config("")), "empty")
 		})
 	}
-}
-
-// Until the agent can continue a cut-off answer, it must not show one as if it were complete.
-func TestR02_CutOffAnswerIsAnError(t *testing.T) {
-	m := newMockModel(t, answer("length", "The answer is"))
-	wantTaskError(t, runWithConfig(t, m.config("")), "cut off")
 }
 
 func TestR10_ContextFull(t *testing.T) {

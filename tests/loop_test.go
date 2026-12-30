@@ -206,14 +206,6 @@ func TestR10_AnswerInLastStep(t *testing.T) {
 	wantAnswer(t, runWithConfig(t, m.config("max_steps = 1\n")), "42\n")
 }
 
-// A cut-off answer can have a tool call that looks complete, so nothing of it runs.
-func TestR02_CutOffToolCallDoesNotRun(t *testing.T) {
-	dir := t.TempDir()
-	m := newMockModel(t, answer("length", nil, write("a", "x", "1")))
-	wantTaskError(t, runWithConfig(t, workspaceConfig(m, dir, "write_file")), "cut off")
-	wantNoFile(t, filepath.Join(dir, "x"))
-}
-
 func TestLoop_StderrLines(t *testing.T) {
 	bad := toolCall{"b", "write_file", "{"}
 	m := newMockModel(t, toolReply(write("a", "x", "1"), bad), toolReply(write("c", "y", "2")), textReply("done"))

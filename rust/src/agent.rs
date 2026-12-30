@@ -5,17 +5,29 @@ use std::io::Write;
 use std::time::Instant;
 
 use crate::config::Config;
-use crate::model::{Client, Message, ToolCall, Usage};
+use crate::model::{Client, Finish, Message, ToolCall, Usage};
+use crate::output;
+use crate::skills;
 use crate::tools::{self, Tools};
 
 /// How many characters of a tool's name we print.
 const MAX_NAME_CHARS: usize = 100;
+/// What the model gets after a cut-off text that ends with a space or a line break.
+const CONTINUE: &str = "Your answer was cut off at the output limit. Continue exactly where it stopped. Don't repeat anything and don't comment on it.";
+/// The same after any other text. Without this hint, models leave out the space or line break between the parts.
+/// After a text that already has one, the hint would give us a second one.
+const CONTINUE_NEXT_CHARACTER: &str = "Your answer was cut off at the output limit. Continue with the very next character, also if it is a space or a line break. Don't repeat anything and don't comment on it.";
 
 /// An agent for one task.
 pub struct Agent {
     config: Config,
     model: Client,
     tools: Tools,
+    /// The part of the system prompt about skills.
+    skills_prompt: String,
+    /// Problems with the skills. They wait here until the task starts, because wrong settings print only an
+    /// error.
+    warnings: Vec<String>,
     steps: u32,
     usage: Usage,
     started: Instant,
@@ -24,9 +36,16 @@ pub struct Agent {
 impl Agent {
     /// Prepares the agent. An error means that the settings are wrong.
     pub fn new(config: Config, api_key: Option<OsString>) -> Result<Agent, String> {
+        let model = Client::new(&config.model, api_key)?;
+        let skills = config.skills_dir.as_deref().map(skills::load).transpose()?;
         Ok(Agent {
-            model: Client::new(&config.model, api_key)?,
-            tools: Tools::new(&config)?,
+            model,
+            tools: Tools::new(&config, skills.as_ref())?,
+            skills_prompt: skills
+                .as_ref()
+                .map(|skills| skills::prompt(&skills.list))
+                .unwrap_or_default(),
+            warnings: skills.map(|skills| skills.warnings).unwrap_or_default(),
             config,
             steps: 0,
             usage: Usage::default(),
@@ -35,17 +54,23 @@ impl Agent {
     }
 
     /// Works on the task and returns the final answer: asks the model, runs its tool calls, adds the
-    /// results, and repeats until the model answers without a tool call.
+    /// results, and repeats until the model has given a complete answer without a tool call.
     pub async fn run(&mut self, task: String) -> Result<String, String> {
         // Again, because reading the task from stdin can take a while.
         self.started = Instant::now();
+        for warning in &self.warnings {
+            output::warning(warning);
+        }
         let mut messages = vec![
             Message::System {
-                content: self.config.system_prompt.clone(),
+                content: format!("{}{}", self.config.system_prompt, self.skills_prompt),
             },
             Message::User { content: task },
         ];
         let definitions = self.tools.definitions();
+
+        // The parts of a cut-off answer.
+        let mut text = String::new();
 
         while self.steps < self.config.max_steps {
             let answer = self.model.ask(&messages, &definitions).await?;
@@ -53,45 +78,71 @@ impl Agent {
             self.usage.prompt_tokens += answer.usage.prompt_tokens;
             self.usage.completion_tokens += answer.usage.completion_tokens;
 
-            // Before the tool calls, because the last one could be incomplete.
-            if answer.cut_off {
-                return Err(
-                    "the model's answer was cut off at its output limit, and this version can't continue it yet"
-                        .into(),
-                );
+            if answer.finish == Finish::Filtered {
+                return Err("the model's answer was stopped by a content filter".into());
             }
-            if answer.tool_calls.is_empty() {
-                return match answer.content {
-                    Some(text) if !text.trim().is_empty() => Ok(text),
-                    _ => Err("the model's answer is empty".into()),
-                };
+            let cut_off = answer.finish == Finish::CutOff;
+            if !answer.tool_calls.is_empty() {
+                // The text before a tool call isn't a part of the final answer.
+                text.clear();
+                let results = self.run_tools(&answer.tool_calls, cut_off).await;
+                messages.push(Message::Assistant {
+                    content: answer.content,
+                    reasoning: answer.reasoning,
+                    tool_calls: answer.tool_calls.into_iter().map(for_history).collect(),
+                });
+                messages.extend(results);
+                continue;
             }
 
-            let results = self.run_tools(&answer.tool_calls).await;
+            let part = answer.content.unwrap_or_default();
+            // Also after a cut-off part, because we can't know whether that part was the whole answer.
+            if part.trim().is_empty() {
+                return Err(if cut_off {
+                    "the model reached its output limit without an answer".into()
+                } else {
+                    "the model's answer is empty".into()
+                });
+            }
+            text.push_str(&part);
+            if !cut_off {
+                return Ok(text);
+            }
+            let request = if part.ends_with(char::is_whitespace) {
+                CONTINUE
+            } else {
+                CONTINUE_NEXT_CHARACTER
+            };
             messages.push(Message::Assistant {
-                content: answer.content,
-                tool_calls: answer.tool_calls.into_iter().map(for_history).collect(),
+                content: Some(part),
+                reasoning: answer.reasoning,
+                tool_calls: Vec::new(),
             });
-            messages.extend(results);
+            messages.push(Message::User {
+                content: request.into(),
+            });
         }
         Err(format!("stopped after {} steps", self.steps))
     }
 
-    /// Runs all tool calls of one answer, in order, and prints a line about each.
-    async fn run_tools(&self, calls: &[ToolCall]) -> Vec<Message> {
+    /// Runs all tool calls of one answer, in order, and prints a line about each. If the answer was cut off,
+    /// it runs none of them, because the last one could be incomplete, and others could be missing.
+    async fn run_tools(&self, calls: &[ToolCall], cut_off: bool) -> Vec<Message> {
         let mut results = Vec::new();
         for call in calls {
             let started = Instant::now();
-            let result = self
-                .tools
-                .run(&call.function.name, &call.function.arguments)
-                .await;
+            let name = &call.function.name;
+            let result = if cut_off {
+                self.tools.cut_off(name)
+            } else {
+                self.tools.run(name, &call.function.arguments).await
+            };
             // Not eprintln, because it panics if nobody reads stderr any more.
             let _ = writeln!(
                 std::io::stderr(),
                 "step={} tool={} seconds={:.2} bytes={} status={}",
                 self.steps,
-                printable(&call.function.name),
+                printable(name),
                 started.elapsed().as_secs_f64(),
                 result.text.len(),
                 if result.failed { "error" } else { "ok" },

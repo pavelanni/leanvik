@@ -10,6 +10,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
+use crate::skills::Skills;
+
+pub use files::check_regular;
 
 /// The last line of a result with a missing part.
 pub const TRUNCATED: &str = "[truncated]";
@@ -27,12 +30,14 @@ pub struct Tools {
     allowed: Vec<String>,
     /// The canonical path: absolute and without symbolic links.
     workspace: PathBuf,
+    /// A second folder that `read_file` can read, also a canonical path.
+    skills: Option<PathBuf>,
     max_result_bytes: usize,
     exec_timeout: Duration,
 }
 
 impl Tools {
-    pub fn new(config: &Config) -> Result<Tools, String> {
+    pub fn new(config: &Config, skills: Option<&Skills>) -> Result<Tools, String> {
         let workspace = config
             .workspace
             .canonicalize()
@@ -43,6 +48,7 @@ impl Tools {
         Ok(Tools {
             allowed: config.allowed_tools.clone(),
             workspace,
+            skills: skills.map(|skills| skills.folder.clone()),
             max_result_bytes: config.max_result_bytes,
             exec_timeout: Duration::from_secs(config.exec_timeout_seconds),
         })
@@ -52,7 +58,10 @@ impl Tools {
     pub fn definitions(&self) -> Vec<Value> {
         let exec = exec::definition(self.exec_timeout);
         let mut definitions = Vec::new();
-        for (name, description, parameters) in [exec].into_iter().chain(files::definitions()) {
+        for (name, description, parameters) in [exec]
+            .into_iter()
+            .chain(files::definitions(self.skills.is_some()))
+        {
             if self.is_allowed(name) {
                 definitions.push(json!({
                     "type": "function",
@@ -79,6 +88,22 @@ impl Tools {
         }
     }
 
+    /// The result of a call that doesn't run, because the model reached its output limit while it wrote the
+    /// answer.
+    pub fn cut_off(&self, name: &str) -> ToolResult {
+        let mut text = "error: this call didn't run, because your answer was cut off at the output limit. Try again with a shorter call.".to_string();
+        // write_file replaces the file, so without exec there is no way to add to it.
+        if name == "write_file" && self.is_allowed("exec") {
+            text.push_str(
+                " For a large file, write a first part, then add the rest in smaller steps with exec.",
+            );
+        }
+        ToolResult {
+            text: limit(text, self.max_result_bytes),
+            failed: true,
+        }
+    }
+
     async fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
         // The model can ask for a tool that we didn't offer, so check it again here.
         if !self.is_allowed(name) {
@@ -100,10 +125,15 @@ impl Tools {
                 )
                 .await
             }
-            "read_file" => {
-                files::read_file(&self.workspace, parse(arguments)?, self.max_result_bytes)
+            "read_file" => files::read_file(
+                &self.workspace,
+                self.skills.as_deref(),
+                parse(arguments)?,
+                self.max_result_bytes,
+            ),
+            "write_file" => {
+                files::write_file(&self.workspace, self.skills.as_deref(), parse(arguments)?)
             }
-            "write_file" => files::write_file(&self.workspace, parse(arguments)?),
             _ => Err(format!("{name} isn't supported yet")),
         }
     }

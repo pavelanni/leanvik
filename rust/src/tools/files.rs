@@ -1,4 +1,4 @@
-//! The tools for files. They stay inside the workspace.
+//! The tools for files. They stay inside the workspace. Reading also works in the skills folder.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Read};
@@ -30,15 +30,20 @@ pub struct WriteArgs {
 }
 
 /// The name, the description and the JSON schema of the arguments, for each tool in this file.
-pub fn definitions() -> Vec<(&'static str, String, Value)> {
+pub fn definitions(skills: bool) -> Vec<(&'static str, String, Value)> {
+    let place = if skills {
+        "in the workspace or in the folder of a skill"
+    } else {
+        "in the workspace"
+    };
     vec![
         (
             "read_file",
-            "Read a text file in the workspace. Large files come in pages: the last line of a result says how to get the next page.".into(),
+            format!("Read a text file {place}. Large files come in pages: the last line of a result says how to get the next page."),
             json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path of the file, relative to the workspace"},
+                    "path": {"type": "string", "description": "Path of the file, absolute or relative to the workspace"},
                     "offset": {"type": "integer", "minimum": 1, "description": "First line to read, starting at 1"},
                     "limit": {"type": "integer", "minimum": 1, "description": "Largest number of lines to read"},
                 },
@@ -64,14 +69,19 @@ pub fn definitions() -> Vec<(&'static str, String, Value)> {
 
 /// Returns one page of a file, with at most `max` bytes including the markers. Never has more than one page
 /// in memory, however large the file or a line is.
-pub fn read_file(root: &Path, args: ReadArgs, max: usize) -> Result<String, String> {
+pub fn read_file(
+    workspace: &Path,
+    skills: Option<&Path>,
+    args: ReadArgs,
+    max: usize,
+) -> Result<String, String> {
     let in_path = |error: std::io::Error| format!("{}: {error}", args.path);
     let offset = args.offset.unwrap_or(1);
     let limit = args.limit.unwrap_or(u64::MAX);
     if offset == 0 || limit == 0 {
         return Err("offset and limit must be at least 1".into());
     }
-    let path = resolve(root, &args.path)?;
+    let path = resolve(workspace, skills, &args.path)?;
     check_regular(&path, &args.path)?;
     let mut file = BufReader::new(File::open(&path).map_err(in_path)?);
 
@@ -143,9 +153,20 @@ fn after_end(path: &str, lines: u64) -> String {
     format!("{path}: offset is after the end, the file has {lines} {word}")
 }
 
-pub fn write_file(root: &Path, args: WriteArgs) -> Result<String, String> {
+pub fn write_file(
+    workspace: &Path,
+    skills: Option<&Path>,
+    args: WriteArgs,
+) -> Result<String, String> {
     let in_path = |error: std::io::Error| format!("{}: {error}", args.path);
-    let path = resolve(root, &args.path)?;
+    let path = resolve(workspace, None, &args.path)?;
+    // The skills folder can be inside the workspace. Changed skills would change later tasks.
+    if skills.is_some_and(|skills| path.starts_with(skills)) {
+        return Err(format!(
+            "{}: the skills folder is only for reading",
+            args.path
+        ));
+    }
     if path.exists() {
         check_regular(&path, &args.path)?;
     }
@@ -162,7 +183,7 @@ pub fn write_file(root: &Path, args: WriteArgs) -> Result<String, String> {
 
 /// Refuses everything that isn't a file, before we open it. Opening a named pipe would wait until another
 /// program opens it too.
-fn check_regular(path: &Path, name: &str) -> Result<(), String> {
+pub fn check_regular(path: &Path, name: &str) -> Result<(), String> {
     let metadata = fs::metadata(path).map_err(|error| format!("{name}: {error}"))?;
     if metadata.is_file() {
         Ok(())
@@ -172,14 +193,15 @@ fn check_regular(path: &Path, name: &str) -> Result<(), String> {
 }
 
 /// Turns a path from the model into a path without symbolic links, and refuses it if it is outside of
-/// `root`. The file itself doesn't have to exist. `root` must be a canonical path.
+/// the workspace and of the skills folder. The file itself doesn't have to exist. Both folders must be
+/// canonical paths. A relative path always starts in the workspace.
 ///
 /// `canonicalize` alone isn't enough, because it needs a path that exists.
-fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
+fn resolve(workspace: &Path, skills: Option<&Path>, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("the path is empty".into());
     }
-    let mut resolved = root.to_path_buf();
+    let mut resolved = workspace.to_path_buf();
     for component in Path::new(path).components() {
         match component {
             Component::Prefix(_) | Component::CurDir => {}
@@ -206,9 +228,12 @@ fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
         }
     }
     // Compares whole names, so "/work2" isn't inside "/work".
-    if resolved.starts_with(root) {
-        Ok(resolved)
-    } else {
-        Err(format!("{path}: outside of the workspace"))
+    if resolved.starts_with(workspace) || skills.is_some_and(|skills| resolved.starts_with(skills))
+    {
+        return Ok(resolved);
     }
+    Err(match skills {
+        Some(_) => format!("{path}: outside of the workspace and the skills folder"),
+        None => format!("{path}: outside of the workspace"),
+    })
 }

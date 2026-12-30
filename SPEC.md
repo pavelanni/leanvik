@@ -67,8 +67,11 @@ the file or the command line.
 | Time limit of a command | 120 seconds |
 | Time limit of an MCP server, for its start and for each call | 120 seconds |
 | Largest tool result | 32 KiB |
-| Time limit of a request to the model | 300 seconds |
+| Time limit of a request to the model, for each attempt | 300 seconds |
 | Attempts after a temporary failure | 5 |
+
+There is no setting for the time limit while connecting to the model: it is 10 seconds, or half the time
+limit of the request if that is less.
 
 An unknown setting is an error, so that a typing mistake can't switch off a limit. Errors about the
 settings show only the names of keys, servers and tools, never other values from the file, because these
@@ -76,9 +79,9 @@ could be secrets.
 
 Limits must be at least 1. There are two exceptions: the attempts after a temporary failure can be 0, which
 means no retries, and the largest tool result must be at least 256 bytes, because its markers need some
-space. The workspace must be an existing folder, and its path can't be empty. The system prompt, the model's
-address and its name can't be empty, and only whitespace counts as empty. The model's address starts with
-`http://` or `https://`. It can't have a user, a password, a `?` or a `#`.
+space. The workspace and the skills folder must be existing folders, and their paths can't be empty. The
+system prompt, the model's address and its name can't be empty, and only whitespace counts as empty. The
+model's address starts with `http://` or `https://`. It can't have a user, a password, a `?` or a `#`.
 
 A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
 message that has the name. Most likely it is a typing mistake, and the model would miss a tool
@@ -189,9 +192,12 @@ total steps=2 input_tokens=8210 output_tokens=342 seconds=6.20
   to continue a cut-off text does.
 - Each tool call has its own line, so a step can have several lines or none.
 - `bytes` is the size of the result that the model gets. `status` is `error` if the result starts
-  with `error:` because the call failed.
+  with `error:` because the call failed. A call that didn't run because the answer was cut off has a line
+  too.
 - `tool` is the name that the model used. Each character that isn't visible ASCII becomes `?`, and so does
   an empty name. Only the first 100 characters are shown.
+- A `warning:` line is a problem that doesn't stop the task. There is one before each wait for a new attempt,
+  with the error and the seconds.
 - After `SIGINT` or `SIGTERM`, the error is `stopped by SIGINT` or `stopped by SIGTERM`. A tool call that was
   stopped has no line. If nobody reads the output, the agent can't print these lines. It still ends after
   about one second. Other signals, such as `SIGHUP`, aren't handled.
@@ -204,16 +210,30 @@ Each rule is one test or more.
 
 ### Model
 
-- **R1 Failed requests:** retry 429, 5xx and failed connections, also timeouts while connecting.
-  Wait longer each time, and respect `Retry-After`. Don't retry if the request was sent and then
-  timed out. Don't follow redirects, because they could send the messages to another server.
+- **R1 Failed requests:** retry 429, 5xx and failed connections, also timeouts while connecting and
+  connections that break before the answer is complete. Wait longer each time, and respect `Retry-After`.
+  Don't retry if the request was sent and then timed out. Don't follow redirects, because they could send
+  the messages to another server. Details:
+  - The waits are 1, 2, 4, 8 and 16 seconds, then always 30. Each step starts again with 1 second and with
+    all attempts.
+  - If `Retry-After` asks for a longer wait, the agent waits that long. If it asks for more than 120
+    seconds, the task fails at once. Only the form with seconds counts, a date is ignored.
 - **R2 Cut-off answers:** if the model reached its output limit, never run a half-written tool call.
   Run no tool call of that answer, and return an error for each one, so that the model can try again
   with a shorter call. Ask the model to continue a cut-off text, and keep the part that is already
-  there. Both count as steps.
-- **R3 Reasoning:** if the server returned the model's reasoning, send it back within the task.
+  there. Both count as steps. Details:
+  - The agent joins the parts of a text without changing them. If a part doesn't end with a space or a line
+    break, the request to continue says that the next one may have to start with it.
+  - An answer with text and tool calls counts as a tool call. The final answer never has text from before a
+    tool call.
+  - A cut-off answer without text and without tool calls is an error. If the model sends no text when it
+    should continue, R4 applies: the task fails, because the first part could be only half an answer.
+- **R3 Reasoning:** if the server returned the model's reasoning, send it back within the task. It can be
+  in the fields `reasoning_content`, `reasoning` and `reasoning_details`. The agent returns them unchanged,
+  under the same name. They never count as text.
 - **R4 Empty answers:** an answer without text and without tool calls is an error, not a result. Only
-  whitespace counts as no text.
+  whitespace counts as no text. If the server stopped an answer with a content filter, that is an error too,
+  also if there is a text or a tool call.
 
 ### Loop and tools
 
@@ -246,7 +266,8 @@ Each rule is one test or more.
   MCP servers in their environment. An MCP server with stdio gets only its own token.
 - **R14 Large files:** `read_file` returns pages, and says how to get the next one.
 - **R15 File access:** `read_file` and `write_file` stay inside the workspace, also with symbolic
-  links. The skills folder is a second place, for reading only.
+  links. The skills folder is a second place, for reading only, also if it is inside the workspace.
+  Relative paths always start in the workspace.
 
 ### MCP
 
@@ -258,14 +279,23 @@ Each rule is one test or more.
 
 ### Skills
 
-- **R18 Only what is needed:** the system prompt has the name, description and path of each skill.
+- **R18 Only what is needed:** the system prompt has the name, description and absolute path of each skill.
   The model reads `SKILL.md` with `read_file` when it needs it. There is no additional tool.
 - **R19 Paths:** the model can also read the other files of a skill (`references/`, `scripts/`,
   `assets/`), because it knows the skill's folder.
 - **R20 Header:** `name` and `description` are required. Descriptions in quotes or over several lines
-  work. All other fields are ignored.
-- **R21 Invalid skills:** a missing field, or a name that differs from the folder's name, gives a
-  warning on stderr that names the file. The agent runs without that skill.
+  work. All other fields are ignored. The agent doesn't check other rules of the format, such as the length
+  of a name.
+- **R21 Invalid skills:** a missing field or a header that isn't valid YAML gives a warning on stderr that
+  names the file. The agent runs without that skill. If the name differs from the folder's name, there is a
+  warning too, but the skill works, because the model gets its path. Details:
+  - Each folder directly inside the skills folder is a skill. Without a `SKILL.md`, it gives a warning. Files
+    and hidden folders are ignored.
+  - If `SKILL.md` is a link to a place outside of the skills folder, that is a warning too, because the model
+    couldn't read it (R15).
+  - The header must end within the first 64 KiB of the file, and it can't have YAML aliases, because they
+    could fill the memory, or more than 64 levels of nesting. The path can't have control characters, such
+    as a line break.
 - **R22 No `read_file`, no skills:** a skills folder without this tool is an error in the settings.
 
 ## Lessons behind these rules
@@ -280,7 +310,7 @@ Each rule is one test or more.
 | R12 | The time limit stopped only the shell. Its program ran on and held the output open, so the call never returned |
 | R19 | Tarvik's `load_skill` returns the text without the skill's folder, so the model can't find the other files |
 | R20 | Tarvik reads only the first line of a description. With `description: >`, only `>` is left |
-| R21 | Tarvik lists a skill by the name in the file, but loads it by the name of the folder. If they differ, the model can't load it |
+| R21 | Tarvik lists a skill by the name in the file, but loads it by the name of the folder. If they differ, the model can't load it. Leanvik gives the model the path, so a different name is no problem |
 
 ## Lean by design
 

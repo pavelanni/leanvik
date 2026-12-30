@@ -7,9 +7,11 @@ import (
 	"testing"
 )
 
+const systemPrompt = "You answer questions."
+
 // minimalConfig has only the required settings. Text before it is at the top level, text after it is
 // in [model].
-const minimalConfig = `system_prompt = "You answer questions."
+const minimalConfig = `system_prompt = "` + systemPrompt + `"
 
 [model]
 base_url = "http://localhost:8000/v1"
@@ -212,9 +214,7 @@ func TestSettings_UnknownTool(t *testing.T) {
 func TestSettings_NotSupportedYet(t *testing.T) {
 	tests := []struct{ key, config string }{
 		{"mcp", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
-		{"skills_dir", "skills_dir = \"skills\"\n" + minimalConfig},
 		{"mcp_timeout_seconds", "mcp_timeout_seconds = 1\n" + minimalConfig},
-		{"model.max_retries", minimalConfig + "max_retries = 0\n"},
 		{"mcp", minimalConfig + "[mcp.my-crm2]\nurl = \"http://localhost:9000/mcp\"\n"},
 		{"mcp", minimalConfig + "[mcp.crm]\ncommand = [\"crm\", \"--stdio\"]\n"},
 	}

@@ -1,6 +1,8 @@
 mod agent;
 mod config;
 mod model;
+mod output;
+mod skills;
 mod tools;
 
 use std::ffi::OsString;
@@ -32,13 +34,13 @@ fn main() -> ExitCode {
     let (mut agent, task) = match prepare() {
         Ok(prepared) => prepared,
         Err(message) => {
-            print_error(&message);
+            output::error(&message);
             return ExitCode::from(EXIT_USAGE);
         }
     };
     let result = run(&mut agent, task);
     if let Err(message) = &result {
-        print_error(message);
+        output::error(message);
     }
     agent.print_total();
     match result {
@@ -115,14 +117,6 @@ fn new_runtime() -> Result<Runtime, String> {
         .enable_all()
         .build()
         .map_err(|error| format!("starting the runtime: {error}"))
-}
-
-/// Prints an error as one line. Parts of the message can come from others, so line breaks and other
-/// control characters, which could change the terminal, become spaces.
-fn print_error(message: &str) {
-    let line = message.replace(char::is_control, " ");
-    // Not eprintln, because it panics if nobody reads stderr any more.
-    let _ = writeln!(std::io::stderr(), "error: {line}");
 }
 
 /// Reads `--config <file>` and the task, in any order.
