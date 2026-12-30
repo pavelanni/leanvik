@@ -32,11 +32,12 @@ func TestR02_ContinuesText(t *testing.T) {
 	}
 
 	texts := rolesAndTexts(t, m.request(t, 2), 5)
-	request := texts[2]
-	if !strings.HasPrefix(request, "user: ") || !strings.Contains(request, "ontinue") {
-		t.Errorf("message = %q, want a request to continue", request)
+	for _, index := range []int{2, 4} {
+		if !strings.HasPrefix(texts[index], "user: ") || !strings.Contains(texts[index], "ontinue") {
+			t.Errorf("message = %q, want a request to continue", texts[index])
+		}
 	}
-	want := []string{"user: question", "assistant: The answer ", request, "assistant: is 4", request}
+	want := []string{"user: question", "assistant: The answer ", texts[2], "assistant: is 4", texts[4]}
 	if !reflect.DeepEqual(texts, want) {
 		t.Errorf("messages = %q, want %q", texts, want)
 	}
@@ -175,6 +176,19 @@ func TestR02_HintForLargeFiles(t *testing.T) {
 		text := toolResults(t, m.request(t, 1))[0].text
 		if strings.Contains(text, "add the rest") != want {
 			t.Errorf("%s: result = %q, want a hint: %v", tools, text, want)
+		}
+	}
+}
+
+// With a real model, a text that was cut at the end of a line lost the line break. A hint fixes that, but it
+// doubles a break that is already there.
+func TestR02_HintForLineBreaks(t *testing.T) {
+	for text, want := range map[string]bool{"one": true, "one\n": false, "one ": false} {
+		m := newMockModel(t, answer("length", text), textReply("two"))
+		wantAnswer(t, runWithConfig(t, m.config("")), text+"two\n")
+		request := rolesAndTexts(t, m.request(t, 1), 1)[0]
+		if strings.Contains(request, "line break") != want {
+			t.Errorf("after %q: message = %q, want a hint about line breaks: %v", text, request, want)
 		}
 	}
 }

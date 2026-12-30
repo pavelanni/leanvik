@@ -12,8 +12,11 @@ use crate::tools::{self, Tools};
 
 /// How many characters of a tool's name we print.
 const MAX_NAME_CHARS: usize = 100;
-/// What the model gets after a cut-off text.
+/// What the model gets after a cut-off text that ends with a space or a line break.
 const CONTINUE: &str = "Your answer was cut off at the output limit. Continue exactly where it stopped. Don't repeat anything and don't comment on it.";
+/// The same after any other text. Without this hint, models leave out the space or line break between the parts.
+/// After a text that already has one, the hint would give us a second one.
+const CONTINUE_NEXT_CHARACTER: &str = "Your answer was cut off at the output limit. Continue with the very next character, also if it is a space or a line break. Don't repeat anything and don't comment on it.";
 
 /// An agent for one task.
 pub struct Agent {
@@ -103,13 +106,18 @@ impl Agent {
                 }
                 return Ok(text);
             }
+            let request = if part.ends_with(char::is_whitespace) {
+                CONTINUE
+            } else {
+                CONTINUE_NEXT_CHARACTER
+            };
             messages.push(Message::Assistant {
                 content: Some(part),
                 reasoning: answer.reasoning,
                 tool_calls: Vec::new(),
             });
             messages.push(Message::User {
-                content: CONTINUE.into(),
+                content: request.into(),
             });
         }
         Err(format!("stopped after {} steps", self.steps))

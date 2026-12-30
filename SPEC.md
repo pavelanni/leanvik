@@ -222,7 +222,8 @@ Each rule is one test or more.
   Run no tool call of that answer, and return an error for each one, so that the model can try again
   with a shorter call. Ask the model to continue a cut-off text, and keep the part that is already
   there. Both count as steps. Details:
-  - The agent joins the parts of a text without changing them.
+  - The agent joins the parts of a text without changing them. If a part doesn't end with a space or a line
+    break, the request to continue says that the next one may have to start with it.
   - An answer with text and tool calls counts as a tool call. The final answer never has text from before a
     tool call.
   - A cut-off answer without text and without tool calls is an error.

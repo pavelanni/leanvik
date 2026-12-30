@@ -168,13 +168,14 @@ Versions checked on 2026-12-28. The choice of crates, except `tokio` and `rmcp`,
 | `reqwest` | 0.13 | HTTP and TLS. `rmcp` uses the same version, so there is only one copy | 2 |
 | `serde_json` | 1 | Messages and tool arguments | 2 |
 | `rustix` | 1.1 | Stops a process group. Only the features for processes | 3 |
+| `yaml-rust2` | 0.13 | Headers of skills. Without its default features, it needs four other crates | 4 |
 | `rmcp` | 3.17 | Official MCP SDK, without its default features, which include the server side | 6 |
 
 Not used **(proposed)**:
 
 - **`clap`:** the agent has one option and one argument, so the standard library is enough.
 - **`anyhow` and `thiserror`:** we write our error types by hand, because they are a good
-  exercise and show how errors work in Rust.
+  exercise and show how errors work in Rust. So far, there is only one.
 
 `reqwest` reads the certificates of the system when the agent starts, also for an address with `http://`. So
 the container image in PR 5 needs the package `ca-certificates`.
@@ -188,7 +189,12 @@ because the first one can't react while nobody reads its output.
 Stopping a process group needs a system call, and our own code has no `unsafe`. So PR 3 added `rustix`. The
 crate `nix` would work too, but it has more parts that we don't use.
 
-One choice waits for its PR: PR 4 decides how to parse the header of a skill, with a YAML crate or by hand.
+PR 4 uses a YAML crate for the headers of skills, because a parser by hand was the reason for rule R20.
+`serde-saphyr` would fit better to `serde`, but it needs 11 other crates. Both gave the same result for more
+than 1,000 real skills.
+
+Only `model.rs` has an error type of its own, because it has to know which failures are temporary. Elsewhere,
+an error is only a text for a person or the model.
 
 ## Working on a PR
 
