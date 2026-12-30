@@ -4,17 +4,25 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::time::Duration;
 
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use reqwest::StatusCode;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config;
+use crate::{config, output};
 
 /// How many characters of an error from the server we show.
 const MAX_ERROR_CHARS: usize = 1000;
 /// A shorter key is a dummy for a local server, such as "x". Hiding it would make errors unreadable.
 const MIN_SECRET_BYTES: usize = 8;
+/// The time limit for the connection alone. Without it, we couldn't tell a timeout before the request was
+/// sent from one after it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest wait before a retry, if the server doesn't ask for a longer one.
+const MAX_WAIT: Duration = Duration::from_secs(30);
+/// The longest wait that a server can ask for.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(120);
 
 /// One message of the conversation. The variant becomes the field `role`.
 #[derive(Serialize)]
@@ -123,11 +131,39 @@ impl ResponseToolCall {
     }
 }
 
+/// Why a request failed.
+#[derive(Debug)]
+enum RequestError {
+    /// The same request can work later.
+    Temporary {
+        message: String,
+        /// How long the server asks us to wait.
+        retry_after: Option<Duration>,
+    },
+    /// The same request would fail again, or repeating it could cost too much.
+    Permanent(String),
+}
+
+/// For errors before the answer is complete.
+impl From<reqwest::Error> for RequestError {
+    fn from(error: reqwest::Error) -> RequestError {
+        // A timeout after sending: the model could still be busy with the request.
+        if error.is_timeout() && !error.is_connect() {
+            return RequestError::Permanent(describe(error));
+        }
+        RequestError::Temporary {
+            message: describe(error),
+            retry_after: None,
+        }
+    }
+}
+
 /// The connection to one model.
 pub struct Client {
     http: reqwest::Client,
     url: String,
     model: String,
+    max_retries: u32,
     /// Only to remove it from errors. The requests get it from `http`.
     api_key: Option<String>,
 }
@@ -150,9 +186,12 @@ impl Client {
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
         }
+        let timeout = Duration::from_secs(settings.timeout_seconds);
         let http = reqwest::Client::builder()
             .default_headers(headers)
-            .timeout(Duration::from_secs(settings.timeout_seconds))
+            .timeout(timeout)
+            // Shorter than the limit for the whole request, or else that one would come first.
+            .connect_timeout(CONNECT_TIMEOUT.min(timeout / 2))
             // A redirect could send the messages to another server.
             .redirect(Policy::none())
             .build()
@@ -162,41 +201,77 @@ impl Client {
             http,
             url: format!("{base}/chat/completions"),
             model: settings.name.clone(),
+            max_retries: settings.max_retries,
             api_key,
         })
     }
 
-    /// Sends all messages and the definitions of the tools, and returns the model's answer.
+    /// Sends all messages and the definitions of the tools, and returns the model's answer. Repeats the
+    /// request after a temporary failure.
     pub async fn ask(&self, messages: &[Message], tools: &[Value]) -> Result<Answer, String> {
-        self.request(messages, tools)
-            .await
-            .map_err(|message| self.clean(format!("model server: {message}")))
+        let mut retry = 0;
+        loop {
+            let (message, retry_after) = match self.request(messages, tools).await {
+                Ok(answer) => return Ok(answer),
+                Err(RequestError::Temporary {
+                    message,
+                    retry_after,
+                }) if retry < self.max_retries => (message, retry_after),
+                Err(RequestError::Temporary { message, .. } | RequestError::Permanent(message)) => {
+                    return Err(self.clean(&format!("model server: {message}")));
+                }
+            };
+            let Some(wait) = wait_before(retry, retry_after) else {
+                return Err(self.clean(&format!(
+                    "model server: it asks to wait longer than {} seconds: {message}",
+                    MAX_RETRY_AFTER.as_secs(),
+                )));
+            };
+            let seconds = wait.as_secs();
+            output::warning(&format!(
+                "{}: trying again in {seconds} {}",
+                self.clean(&format!("model server: {message}")),
+                if seconds == 1 { "second" } else { "seconds" },
+            ));
+            tokio::time::sleep(wait).await;
+            retry += 1;
+        }
     }
 
-    async fn request(&self, messages: &[Message], tools: &[Value]) -> Result<Answer, String> {
+    async fn request(&self, messages: &[Message], tools: &[Value]) -> Result<Answer, RequestError> {
         let mut body = json!({"model": self.model, "messages": messages});
         // Some servers refuse an empty list.
         if !tools.is_empty() {
             body["tools"] = tools.into();
         }
-        let response = self
-            .http
-            .post(&self.url)
-            .json(&body)
-            .send()
-            .await
-            .map_err(describe)?;
+        let response = self.http.post(&self.url).json(&body).send().await?;
         let status = response.status();
-        let body = response.bytes().await.map_err(describe)?;
+        let retry_after = response.headers().get(RETRY_AFTER).and_then(seconds);
+        let body = response.bytes().await?;
         if !status.is_success() {
-            return Err(format!("{status}: {}", error_text(&body)));
+            let message = match error_text(&body) {
+                text if text.is_empty() => status.to_string(),
+                text => format!("{status}: {text}"),
+            };
+            if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+                return Err(RequestError::Temporary {
+                    message,
+                    retry_after,
+                });
+            }
+            return Err(RequestError::Permanent(message));
         }
+        self.parse(&body, messages.len())
+            .map_err(RequestError::Permanent)
+    }
 
-        let json: Value = serde_json::from_slice(&body)
+    /// Reads the answer from the body of a response. `messages` is the number of messages so far.
+    fn parse(&self, body: &[u8], messages: usize) -> Result<Answer, String> {
+        let json: Value = serde_json::from_slice(body)
             .map_err(|error| format!("the answer isn't JSON: {error}"))?;
         // Some servers send an error with status 200.
         if json.get("error").is_some_and(|error| !error.is_null()) {
-            return Err(error_text(&body));
+            return Err(error_text(body));
         }
         let response: Response = serde_json::from_value(json)
             .map_err(|error| format!("the answer has the wrong format: {error}"))?;
@@ -214,7 +289,7 @@ impl Client {
                 .into_iter()
                 .enumerate()
                 // The number of messages grows with each step, so the ID is unique in the task.
-                .map(|(index, call)| call.complete(format!("call_{}_{index}", messages.len())))
+                .map(|(index, call)| call.complete(format!("call_{messages}_{index}")))
                 .collect(),
             cut_off: choice.finish_reason.as_deref() == Some("length"),
             usage: Usage {
@@ -225,7 +300,8 @@ impl Client {
     }
 
     /// Prepares an error for stderr: without the API key, and not too long. Some servers repeat the key.
-    fn clean(&self, mut message: String) -> String {
+    fn clean(&self, message: &str) -> String {
+        let mut message = message.to_string();
         // Before the cut, which could leave a part of the key.
         if let Some(key) = &self.api_key
             && key.len() >= MIN_SECRET_BYTES
@@ -234,6 +310,27 @@ impl Client {
         }
         message.chars().take(MAX_ERROR_CHARS).collect()
     }
+}
+
+/// How long to wait before a retry: twice as long each time, and at least as long as the server asks for.
+/// `retry` starts at 0. None means that the server asks for too much.
+fn wait_before(retry: u32, retry_after: Option<Duration>) -> Option<Duration> {
+    let asked = retry_after.unwrap_or_default();
+    if asked > MAX_RETRY_AFTER {
+        return None;
+    }
+    let own = Duration::from_secs(2_u64.saturating_pow(retry)).min(MAX_WAIT);
+    Some(own.max(asked))
+}
+
+/// Reads the header `Retry-After`, if it is a number of seconds. The other form, a date, is rare.
+fn seconds(header: &HeaderValue) -> Option<Duration> {
+    let text = header.to_str().ok()?.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Only digits, so an error means that the number is too large.
+    Some(Duration::from_secs(text.parse().unwrap_or(u64::MAX)))
 }
 
 /// Finds the message in the body of an error: `error.message` if it is JSON in OpenAI's format, or else the
@@ -260,4 +357,27 @@ fn describe(error: reqwest::Error) -> String {
         source = cause.source();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_get_longer() {
+        let waits: Vec<_> = (0..7)
+            .map(|retry| wait_before(retry, None).unwrap().as_secs())
+            .collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
+        assert_eq!(wait_before(u32::MAX, None), Some(MAX_WAIT));
+    }
+
+    #[test]
+    fn waits_as_long_as_the_server_asks() {
+        let wait = |retry, seconds| wait_before(retry, Some(Duration::from_secs(seconds)));
+        assert_eq!(wait(0, 3), Some(Duration::from_secs(3)));
+        assert_eq!(wait(3, 1), Some(Duration::from_secs(8)));
+        assert_eq!(wait(0, 120), Some(Duration::from_secs(120)));
+        assert_eq!(wait(0, 121), None);
+    }
 }

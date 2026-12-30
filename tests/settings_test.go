@@ -214,7 +214,6 @@ func TestSettings_NotSupportedYet(t *testing.T) {
 		{"mcp", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
 		{"skills_dir", "skills_dir = \"skills\"\n" + minimalConfig},
 		{"mcp_timeout_seconds", "mcp_timeout_seconds = 1\n" + minimalConfig},
-		{"model.max_retries", minimalConfig + "max_retries = 0\n"},
 		{"mcp", minimalConfig + "[mcp.my-crm2]\nurl = \"http://localhost:9000/mcp\"\n"},
 		{"mcp", minimalConfig + "[mcp.crm]\ncommand = [\"crm\", \"--stdio\"]\n"},
 	}

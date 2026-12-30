@@ -34,7 +34,6 @@ pub struct Config {
 /// The table `[model]`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "later PRs read the other fields")]
 pub struct Model {
     pub base_url: String,
     pub name: String,
@@ -168,12 +167,7 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
 /// one removes this list.
-const NOT_SUPPORTED_YET: &[&str] = &[
-    "skills_dir",
-    "mcp_timeout_seconds",
-    "model.max_retries",
-    "mcp",
-];
+const NOT_SUPPORTED_YET: &[&str] = &["skills_dir", "mcp_timeout_seconds", "mcp"];
 
 /// The smallest limit for results. The markers at the end of a result need some of it.
 const MIN_RESULT_BYTES: usize = 256;
@@ -182,13 +176,8 @@ const MIN_RESULT_BYTES: usize = 256;
 fn check_supported(text: &str) -> Result<(), String> {
     // Config can't show whether a value was in the file or is a default, so look at the plain TOML.
     let table: toml::Table = toml::from_str(text).map_err(|error| describe(&error, text))?;
-    let root = toml::Value::Table(table);
     for key in NOT_SUPPORTED_YET {
-        // "model.max_retries": first look for "model", then for "max_retries" inside it.
-        let value = key
-            .split('.')
-            .try_fold(&root, |value, part| value.get(part));
-        if value.is_some() {
+        if table.contains_key(*key) {
             return Err(format!("{key} isn't supported yet"));
         }
     }

@@ -19,6 +19,7 @@ type reply struct {
 	body   string
 	header map[string]string
 	delay  time.Duration // Ends early if the client is gone.
+	drop   bool          // Closes the connection without an answer.
 }
 
 // request is what the agent sent.
@@ -27,6 +28,7 @@ type request struct {
 	path   string
 	header http.Header
 	body   map[string]any
+	at     time.Time
 }
 
 // mockModel is a model server that returns prepared answers in order and records the requests.
@@ -58,7 +60,7 @@ func newMockModel(t *testing.T, replies ...reply) *mockModel {
 }
 
 func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
-	got := request{method: r.Method, path: r.URL.RequestURI(), header: r.Header}
+	got := request{method: r.Method, path: r.URL.RequestURI(), header: r.Header, at: time.Now()}
 	text, err := io.ReadAll(r.Body)
 	if err == nil {
 		err = json.Unmarshal(text, &got.body)
@@ -84,6 +86,9 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 	case <-r.Context().Done():
 		return
 	}
+	if next.drop {
+		panic(http.ErrAbortHandler)
+	}
 	for name, value := range next.header {
 		w.Header().Set(name, value)
 	}
@@ -102,6 +107,13 @@ func (m *mockModel) request(t *testing.T, index int) request {
 		t.Fatalf("got %d requests, want at least %d", len(m.received), index+1)
 	}
 	return m.received[index]
+}
+
+// count returns how many requests the agent sent.
+func (m *mockModel) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.received)
 }
 
 // config returns settings that use this server. top has more settings for the top level.
@@ -153,6 +165,18 @@ func stderrLines(t *testing.T, got result) ([]string, string) {
 		t.Errorf("stderr = %q, want the total line at the end", got.stderr)
 	}
 	return lines[:len(lines)-1], last
+}
+
+// warnings returns the warnings on stderr, without their prefix.
+func warnings(t *testing.T, got result) []string {
+	t.Helper()
+	var texts []string
+	for line := range strings.Lines(got.stderr) {
+		if text, ok := strings.CutPrefix(line, "warning: "); ok {
+			texts = append(texts, strings.TrimSuffix(text, "\n"))
+		}
+	}
+	return texts
 }
 
 // wantAnswer checks that the agent printed exactly this to stdout.

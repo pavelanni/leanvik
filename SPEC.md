@@ -67,8 +67,11 @@ the file or the command line.
 | Time limit of a command | 120 seconds |
 | Time limit of an MCP server, for its start and for each call | 120 seconds |
 | Largest tool result | 32 KiB |
-| Time limit of a request to the model | 300 seconds |
+| Time limit of a request to the model, for each attempt | 300 seconds |
 | Attempts after a temporary failure | 5 |
+
+There is no setting for the time limit while connecting to the model: it is 10 seconds, or half the time
+limit of the request if that is less.
 
 An unknown setting is an error, so that a typing mistake can't switch off a limit. Errors about the
 settings show only the names of keys, servers and tools, never other values from the file, because these
@@ -192,6 +195,8 @@ total steps=2 input_tokens=8210 output_tokens=342 seconds=6.20
   with `error:` because the call failed.
 - `tool` is the name that the model used. Each character that isn't visible ASCII becomes `?`, and so does
   an empty name. Only the first 100 characters are shown.
+- A `warning:` line is a problem that doesn't stop the task. There is one before each wait for a new attempt,
+  with the error and the seconds.
 - After `SIGINT` or `SIGTERM`, the error is `stopped by SIGINT` or `stopped by SIGTERM`. A tool call that was
   stopped has no line. If nobody reads the output, the agent can't print these lines. It still ends after
   about one second. Other signals, such as `SIGHUP`, aren't handled.
@@ -204,9 +209,14 @@ Each rule is one test or more.
 
 ### Model
 
-- **R1 Failed requests:** retry 429, 5xx and failed connections, also timeouts while connecting.
-  Wait longer each time, and respect `Retry-After`. Don't retry if the request was sent and then
-  timed out. Don't follow redirects, because they could send the messages to another server.
+- **R1 Failed requests:** retry 429, 5xx and failed connections, also timeouts while connecting and
+  connections that break before the answer is complete. Wait longer each time, and respect `Retry-After`.
+  Don't retry if the request was sent and then timed out. Don't follow redirects, because they could send
+  the messages to another server. Details:
+  - The waits are 1, 2, 4, 8 and 16 seconds, then always 30. Each step starts again with 1 second and with
+    all attempts.
+  - If `Retry-After` asks for a longer wait, the agent waits that long. If it asks for more than 120
+    seconds, the task fails at once. Only the form with seconds counts, a date is ignored.
 - **R2 Cut-off answers:** if the model reached its output limit, never run a half-written tool call.
   Run no tool call of that answer, and return an error for each one, so that the model can try again
   with a shorter call. Ask the model to continue a cut-off text, and keep the part that is already

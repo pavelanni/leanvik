@@ -72,6 +72,7 @@ func execCommand(t *testing.T, top, command string) (string, result) {
 }
 
 func TestR07_ExecReturnsOutputAndExitCode(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ name, command, want string }{
 		{"both outputs in order", "echo out; echo err >&2; echo end", "out\nerr\nend\n[exit code: 0]"},
 		{"exit code", "echo no >&2; exit 3", "no\n[exit code: 3]"},
@@ -233,6 +234,7 @@ func TestHarness_AlivePipe(t *testing.T) {
 
 // The limits here are more than the agent needs, for slow computers, but less than the programs run.
 func TestR12_ExecStopsCommands(t *testing.T) {
+	t.Parallel()
 	helper, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -341,12 +343,13 @@ func signalAgent(t *testing.T, config string, sig syscall.Signal, name string, r
 		t.Errorf("the agent took %v to stop, want less than 3s", d)
 	}
 	wantTaskError(t, got, "stopped by "+name)
-	if lines, _ := stderrLines(t, got); len(lines) != 1 {
-		t.Errorf("lines on stderr = %q, want only the error before the total line", lines)
+	if lines, _ := stderrLines(t, got); len(lines) != 1+len(warnings(t, got)) {
+		t.Errorf("lines on stderr = %q, want only warnings and the error before the total line", lines)
 	}
 }
 
 func TestR12_SignalStopsAgent(t *testing.T) {
+	t.Parallel()
 	for name, sig := range map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
 		t.Run(name+" during a command", func(t *testing.T) {
 			t.Parallel()
@@ -367,17 +370,14 @@ func TestR12_SignalStopsAgent(t *testing.T) {
 			slow := textReply("too late")
 			slow.delay = 8 * time.Second
 			m := newMockModel(t, slow)
-			signalAgent(t, m.config(""), sig, name, func() bool {
-				m.mu.Lock()
-				defer m.mu.Unlock()
-				return len(m.received) > 0
-			})
+			signalAgent(t, m.config(""), sig, name, func() bool { return m.count() > 0 })
 		})
 	}
 }
 
 // Nobody reads the answer, so the agent waits in the middle of printing it. A signal must still end it.
 func TestR12_SignalStopsBlockedAgent(t *testing.T) {
+	t.Parallel()
 	for name, sig := range map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

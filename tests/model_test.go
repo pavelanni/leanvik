@@ -147,7 +147,7 @@ func TestModel_ErrorResponses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)
-			got := runWithConfig(t, m.config(""))
+			got := runWithConfig(t, m.config("")+noRetries)
 			wantTaskError(t, got, tt.want...)
 			if strings.Contains(got.stderr, `"error"`) {
 				t.Errorf("stderr = %q, want only the message from the JSON", got.stderr)
@@ -158,7 +158,7 @@ func TestModel_ErrorResponses(t *testing.T) {
 
 func TestModel_LongErrorIsCut(t *testing.T) {
 	m := newMockModel(t, reply{status: 500, body: strings.Repeat("é", 100_000)})
-	got := runWithConfig(t, m.config(""))
+	got := runWithConfig(t, m.config("")+noRetries)
 	wantTaskError(t, got, "500")
 	if len(got.stderr) > 3000 {
 		t.Errorf("stderr has %d bytes, want a short message", len(got.stderr))
@@ -230,7 +230,7 @@ func TestModel_NotReachable(t *testing.T) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 
-	got := runWithConfig(t, strings.Replace(minimalConfig, "localhost:8000", address, 1))
+	got := runWithConfig(t, strings.Replace(minimalConfig, "localhost:8000", address, 1)+noRetries)
 	wantTaskError(t, got, "model server", "refused")
 	if !strings.Contains(got.stderr, "total steps=0 ") {
 		t.Errorf("stderr = %q, want 0 steps", got.stderr)
@@ -238,6 +238,7 @@ func TestModel_NotReachable(t *testing.T) {
 }
 
 func TestModel_Timeout(t *testing.T) {
+	t.Parallel()
 	m := newMockModel(t, reply{delay: 5 * time.Second})
 	wantTaskError(t, runWithConfig(t, m.config("")+"timeout_seconds = 1\n"), "timed out")
 }
