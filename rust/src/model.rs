@@ -268,9 +268,11 @@ impl Client {
         let response = self.http.post(&self.url).json(&body).send().await?;
         let status = response.status();
         let retry_after = response.headers().get(RETRY_AFTER).and_then(seconds);
-        let body = response.bytes().await?;
+        let body = response.bytes().await;
         if !status.is_success() {
-            let message = match error_text(&body) {
+            // The status counts, also if the connection broke before the end of the text.
+            let text = body.map_or_else(describe, |body| error_text(&body));
+            let message = match text {
                 text if text.is_empty() => status.to_string(),
                 text => format!("{status}: {text}"),
             };
@@ -282,7 +284,7 @@ impl Client {
             }
             return Err(RequestError::Permanent(message));
         }
-        self.parse(&body, messages.len())
+        self.parse(&body?, messages.len())
             .map_err(RequestError::Permanent)
     }
 

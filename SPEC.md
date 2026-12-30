@@ -293,7 +293,8 @@ Each rule is one test or more.
   - If `SKILL.md` is a link to a place outside of the skills folder, that is a warning too, because the model
     couldn't read it (R15).
   - The header must end within the first 64 KiB of the file, and it can't have YAML aliases, because they
-    could fill the memory. The path can't have control characters, such as a line break.
+    could fill the memory, or more than 64 levels of nesting. The path can't have control characters, such
+    as a line break.
 - **R22 No `read_file`, no skills:** a skills folder without this tool is an error in the settings.
 
 ## Lessons behind these rules

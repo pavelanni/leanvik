@@ -143,6 +143,8 @@ func TestR21_InvalidSkills(t *testing.T) {
 		"not YAML":          {file("---\nname: bad\ndescription: Use when: secret\n---\n"), "line 3"},
 		"a list":            {file("---\n- bad\n---\n"), "missing name"},
 		"aliases":           {file("---\nname: bad\ndescription: &a Bad.\nmore: [*a, *a]\n---\n"), "alias"},
+		"deep, brackets":    {file("---\nname: bad\ndescription: Bad.\nmore: " + strings.Repeat("[", 30_000) + strings.Repeat("]", 30_000) + "\n---\n"), "header"},
+		"deep, hyphens":     {file("---\nname: bad\ndescription: Bad.\nmore:\n  " + strings.Repeat("- ", 30_000) + "x\n---\n"), "header"},
 		"late end":          {file("---\nname: bad\ndescription: Bad.\n" + strings.Repeat("# x\n", 20_000) + "---\n"), "header"},
 		"no file":           {func(*testing.T, string) {}, "No such file"},
 		"a folder":          {createFolder, "not a regular file"},
@@ -213,8 +215,11 @@ func TestR21_LargeSkill(t *testing.T) {
 	if err := os.Truncate(filepath.Join(skills, "x", "SKILL.md"), 200<<20); err != nil {
 		t.Fatal(err)
 	}
-	_, got := runWithSkills(t, skills)
+	prompt, got := runWithSkills(t, skills)
 	wantWarnings(t, got, 0)
+	if line := skillLine(t, skills, "x", "x", "X."); !strings.Contains(prompt, line) {
+		t.Errorf("prompt = %q, want it to contain %q", prompt, line)
+	}
 	if got.maxRSS > 100<<20 {
 		t.Errorf("the agent used %d MiB, want less than 100", got.maxRSS>>20)
 	}
@@ -284,7 +289,11 @@ func TestR15_SkillsAreReadOnly(t *testing.T) {
 	m := newMockModel(t, toolReply(write("a", path, "changed"), write("b", path+"2", "new")), textReply("done"))
 	got := runWithConfig(t, fmt.Sprintf("skills_dir = %q\n", skills)+workspaceConfig(m, t.TempDir(), "read_file", "write_file"))
 	wantAnswer(t, got, "done\n")
-	for _, r := range toolResults(t, m.request(t, 1)) {
+	results := toolResults(t, m.request(t, 1))
+	if len(results) != 2 {
+		t.Fatalf("results = %v, want 2", results)
+	}
+	for _, r := range results {
 		wantFailedCall(t, r.text, "outside")
 	}
 	wantFile(t, path, string(before))
@@ -304,6 +313,9 @@ func TestR15_SkillsInWorkspaceAreReadOnly(t *testing.T) {
 	got := runWithConfig(t, fmt.Sprintf("skills_dir = %q\n", skills)+workspaceConfig(m, dir, "read_file", "write_file"))
 	wantAnswer(t, got, "done\n")
 	results := toolResults(t, m.request(t, 1))
+	if len(results) != 4 {
+		t.Fatalf("results = %v, want 4", results)
+	}
 	for _, r := range results[:3] {
 		wantFailedCall(t, r.text, "skills folder")
 	}

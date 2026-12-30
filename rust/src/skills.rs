@@ -15,6 +15,8 @@ use crate::tools::check_regular;
 const SEPARATOR: &str = "---";
 /// The header has to end in this part of the file. We never read more of it.
 const MAX_HEADER_BYTES: u64 = 64 * 1024;
+/// How many lists and maps can be inside each other in a header.
+const MAX_DEPTH: u32 = 64;
 
 /// What we found in the skills folder.
 pub struct Skills {
@@ -138,14 +140,23 @@ fn header(text: &str) -> Option<&str> {
     None
 }
 
-/// Parses the header, but refuses aliases. Each one becomes a copy, so a few lines could fill the memory.
+/// Parses the header, but refuses what could end the agent: aliases, because each one becomes a copy, so a few
+/// lines could fill the memory, and very deep nesting, because the loader calls itself for each level.
 fn load_yaml(header: &str) -> Result<Vec<Yaml>, ScanError> {
     let mut parser = Parser::new_from_str(header);
+    let mut depth = 0;
     loop {
         match parser.next_token()? {
             (Event::Alias(_), mark) => {
                 return Err(ScanError::new(mark, "an alias isn't allowed"));
             }
+            (Event::SequenceStart(..) | Event::MappingStart(..), mark) => {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return Err(ScanError::new(mark, "the nesting is too deep"));
+                }
+            }
+            (Event::SequenceEnd | Event::MappingEnd, _) => depth -= 1,
             (Event::StreamEnd, _) => return YamlLoader::load_from_str(header),
             _ => {}
         }

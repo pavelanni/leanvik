@@ -86,6 +86,20 @@ We left two small points as they are. A wrong certificate is retried like other 
 error comes only after about 31 seconds, but a warning names the cause at once. And one test for `exec` from
 PR 3 can fail if the computer is very busy.
 
+## Review by CodeRabbit
+
+CodeRabbit, an automatic reviewer on GitHub, found five small things, and we fixed four:
+
+- **A skill could still crash the agent,** with thousands of lists inside each other. The second AI agent had
+  tried this with brackets, where the YAML crate stops in time. With hyphens, it doesn't.
+- **A broken error answer lost its status.** If the connection ended in the middle of a "wrong key" error, the
+  agent tried again, although that can't help.
+- **Two tests were too weak.** They could pass without checking anything.
+
+We didn't change the fifth: a file in the workspace can be a hard link to a file of a skill, and `write_file`
+would change both. The model can't create such a link with `write_file`, so somebody has to prepare it on
+purpose.
+
 ## Time and tokens
 
 | Session | Working time | New input tokens | Cached input tokens | Output tokens |

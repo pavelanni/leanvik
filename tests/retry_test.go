@@ -123,6 +123,29 @@ func TestR01_RetryAfterTooLong(t *testing.T) {
 	}
 }
 
+// The connection breaks in the middle of the error. Its status and header are already there, so they count.
+func TestR01_BrokenError(t *testing.T) {
+	t.Parallel()
+	broken := func(status int, retryAfter string) reply {
+		return reply{status: status, body: "{", header: map[string]string{"Content-Length": "100", "Retry-After": retryAfter}}
+	}
+	t.Run("wait", func(t *testing.T) {
+		t.Parallel()
+		m := newMockModel(t, broken(429, "3"), textReply("42"))
+		got := runWithConfig(t, m.config(""))
+		wantAnswer(t, got, "42\n")
+		wantWarnings(t, got, 1, "429")
+		wantGap(t, m, 0, 3*time.Second, 4*time.Second)
+	})
+	for name, failed := range map[string]reply{"429": broken(429, "121"), "401": broken(401, "1")} {
+		t.Run(name, func(t *testing.T) {
+			got := runWithConfig(t, newMockModel(t, failed).config(""))
+			wantTaskError(t, got, name)
+			wantWarnings(t, got, 0)
+		})
+	}
+}
+
 func TestR01_StopsAfterLastRetry(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ setting, stderr string }{
