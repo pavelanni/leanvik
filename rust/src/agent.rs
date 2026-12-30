@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use crate::config::Config;
 use crate::model::{Client, Finish, Message, ToolCall, Usage};
+use crate::output;
+use crate::skills;
 use crate::tools::{self, Tools};
 
 /// How many characters of a tool's name we print.
@@ -18,6 +20,11 @@ pub struct Agent {
     config: Config,
     model: Client,
     tools: Tools,
+    /// The part of the system prompt about skills.
+    skills_prompt: String,
+    /// Problems with the skills. They wait here until the task starts, because wrong settings print only an
+    /// error.
+    warnings: Vec<String>,
     steps: u32,
     usage: Usage,
     started: Instant,
@@ -26,9 +33,16 @@ pub struct Agent {
 impl Agent {
     /// Prepares the agent. An error means that the settings are wrong.
     pub fn new(config: Config, api_key: Option<OsString>) -> Result<Agent, String> {
+        let model = Client::new(&config.model, api_key)?;
+        let skills = config.skills_dir.as_deref().map(skills::load).transpose()?;
         Ok(Agent {
-            model: Client::new(&config.model, api_key)?,
-            tools: Tools::new(&config)?,
+            model,
+            tools: Tools::new(&config, skills.as_ref())?,
+            skills_prompt: skills
+                .as_ref()
+                .map(|skills| skills::prompt(&skills.list))
+                .unwrap_or_default(),
+            warnings: skills.map(|skills| skills.warnings).unwrap_or_default(),
             config,
             steps: 0,
             usage: Usage::default(),
@@ -41,9 +55,12 @@ impl Agent {
     pub async fn run(&mut self, task: String) -> Result<String, String> {
         // Again, because reading the task from stdin can take a while.
         self.started = Instant::now();
+        for warning in &self.warnings {
+            output::warning(warning);
+        }
         let mut messages = vec![
             Message::System {
-                content: self.config.system_prompt.clone(),
+                content: format!("{}{}", self.config.system_prompt, self.skills_prompt),
             },
             Message::User { content: task },
         ];

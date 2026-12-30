@@ -79,7 +79,7 @@ could be secrets.
 
 Limits must be at least 1. There are two exceptions: the attempts after a temporary failure can be 0, which
 means no retries, and the largest tool result must be at least 256 bytes, because its markers need some
-space. The workspace must be an existing folder, and its path can't be empty. The system prompt, the model's
+space. The workspace and the skills folder must be existing folders, and their paths can't be empty. The system prompt, the model's
 address and its name can't be empty, and only whitespace counts as empty. The model's address starts with
 `http://` or `https://`. It can't have a user, a password, a `?` or a `#`.
 
@@ -264,7 +264,8 @@ Each rule is one test or more.
   MCP servers in their environment. An MCP server with stdio gets only its own token.
 - **R14 Large files:** `read_file` returns pages, and says how to get the next one.
 - **R15 File access:** `read_file` and `write_file` stay inside the workspace, also with symbolic
-  links. The skills folder is a second place, for reading only.
+  links. The skills folder is a second place, for reading only. Relative paths always start in the
+  workspace.
 
 ### MCP
 
@@ -276,14 +277,20 @@ Each rule is one test or more.
 
 ### Skills
 
-- **R18 Only what is needed:** the system prompt has the name, description and path of each skill.
+- **R18 Only what is needed:** the system prompt has the name, description and absolute path of each skill.
   The model reads `SKILL.md` with `read_file` when it needs it. There is no additional tool.
 - **R19 Paths:** the model can also read the other files of a skill (`references/`, `scripts/`,
   `assets/`), because it knows the skill's folder.
 - **R20 Header:** `name` and `description` are required. Descriptions in quotes or over several lines
-  work. All other fields are ignored.
-- **R21 Invalid skills:** a missing field, or a name that differs from the folder's name, gives a
-  warning on stderr that names the file. The agent runs without that skill.
+  work. All other fields are ignored. The agent doesn't check other rules of the format, such as the length
+  of a name.
+- **R21 Invalid skills:** a missing field or a header that isn't valid YAML gives a warning on stderr that
+  names the file. The agent runs without that skill. If the name differs from the folder's name, there is a
+  warning too, but the skill works, because the model gets its path. Details:
+  - Each folder directly inside the skills folder is a skill. Without a `SKILL.md`, it gives a warning. Files
+    and hidden folders are ignored.
+  - If `SKILL.md` is a link to a place outside of the skills folder, that is a warning too, because the model
+    couldn't read it (R15).
 - **R22 No `read_file`, no skills:** a skills folder without this tool is an error in the settings.
 
 ## Lessons behind these rules
@@ -298,7 +305,7 @@ Each rule is one test or more.
 | R12 | The time limit stopped only the shell. Its program ran on and held the output open, so the call never returned |
 | R19 | Tarvik's `load_skill` returns the text without the skill's folder, so the model can't find the other files |
 | R20 | Tarvik reads only the first line of a description. With `description: >`, only `>` is left |
-| R21 | Tarvik lists a skill by the name in the file, but loads it by the name of the folder. If they differ, the model can't load it |
+| R21 | Tarvik lists a skill by the name in the file, but loads it by the name of the folder. If they differ, the model can't load it. Leanvik gives the model the path, so a different name is no problem |
 
 ## Lean by design
 

@@ -90,6 +90,10 @@ impl Config {
         for tool in &self.allowed_tools {
             self.check_tool(tool)?;
         }
+        // The model reads skills with this tool.
+        if self.skills_dir.is_some() && !self.allowed_tools.iter().any(|tool| tool == "read_file") {
+            return Err("skills_dir needs read_file in allowed_tools".into());
+        }
         Ok(())
     }
 
@@ -167,7 +171,7 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
 
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
 /// one removes this list.
-const NOT_SUPPORTED_YET: &[&str] = &["skills_dir", "mcp_timeout_seconds", "mcp"];
+const NOT_SUPPORTED_YET: &[&str] = &["mcp_timeout_seconds", "mcp"];
 
 /// The smallest limit for results. The markers at the end of a result need some of it.
 const MIN_RESULT_BYTES: usize = 256;

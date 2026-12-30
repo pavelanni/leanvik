@@ -2,6 +2,7 @@ mod agent;
 mod config;
 mod model;
 mod output;
+mod skills;
 mod tools;
 
 use std::ffi::OsString;
