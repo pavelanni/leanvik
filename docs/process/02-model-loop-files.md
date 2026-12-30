@@ -70,3 +70,13 @@ They also provided a model server for a test with a real model.
 
 We also broke the program on purpose in 12 ways, for example without the check for the workspace. The
 tests caught all of them.
+
+## Time and tokens
+
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| PR 2, with the plan and the review by the second AI agent | 22 minutes | 288,092 | 4,078,889 | 99,393 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted
+as in [PR 0](00-setup.md#time-and-tokens), until just before this section was written. The tokens of the
+model that the agent used in the test aren't included.
