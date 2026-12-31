@@ -7,5 +7,5 @@ docs/dev/
 /rust/target/
 /build/
 
-# The result of the example
-/example/work/report.md
+# A copy of the example, with your own settings
+/try/

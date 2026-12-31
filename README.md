@@ -8,8 +8,9 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > deliberately leaves out parts that production agents need. Don't use it for production work.
 >
 > **Run it only in a container or sandbox.** The agent can run any command that the model asks for,
-> and it follows the text of its skills. Use only skills that you trust, and don't give it access to
-> secrets or data that you can't afford to lose or leak.
+> and it follows the text of its skills. Text in the files that it reads can mislead it too. Use only
+> skills and files that you trust, and don't give it access to secrets or data that you can't afford to
+> lose or leak.
 
 **Status on 2026-12-30:** this is the first version to share, in Rust. The agent works on a task with the
 tools `exec`, `read_file` and `write_file`, and it can use skills. Support for MCP servers comes next. An AI
@@ -66,7 +67,8 @@ audit logs. If you need a lean runtime for more than a demo, look at Tarvik firs
 ## Try it
 
 You need [Podman](https://podman.io/) 4.3 or later, and a model server with an OpenAI-compatible API. The
-model must support tool calls. You don't need Rust or Go.
+model must support tool calls. You don't need Rust or Go. On a Mac, Podman also needs its virtual machine:
+`podman machine init --now`.
 
 **1. Get the code and build the image.** This takes a few minutes at most:
 
@@ -76,25 +78,30 @@ cd leanvik
 podman build -t leanvik rust
 ```
 
-**2. Set your model.** Change `base_url` and `name` at the end of `example/config/agent.toml`. If your server
-needs a key, put it into the environment variable `LLM_API_KEY`, never into the file:
+**2. Copy the example and set your model.** Git ignores the folder `try`, so the address of your server can't
+get into a commit. Change `base_url` and `name` at the end of `try/config/agent.toml`. If your server needs a
+key, put it into the environment variable `LLM_API_KEY`, never into the file:
 
 ```bash
+cp -r example try
 read -rs LLM_API_KEY && export LLM_API_KEY
 ```
 
-**3. Run the example.** The agent checks a list of 60 invented expenses. A skill in `example/config/skills` has
-the rules:
+**3. Run the example.** The agent checks a list of 60 invented expenses. A skill in `try/config/skills` has the
+rules:
 
 ```bash
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   --cap-drop=all --security-opt=no-new-privileges --read-only --memory=1g \
   -e LLM_API_KEY \
-  -v ./example/config:/config:ro,Z -v ./example/work:/work:Z \
+  -v ./try/config:/config:ro,Z -v ./try/work:/work:Z \
   leanvik --config /config/agent.toml "Check expenses.csv and write the result to report.md."
 ```
 
-**4. Check the result** in `example/work/report.md`. There are exactly four problems:
+On Linux, the first start can take half a minute, because Podman copies the image for the user mapping. Later
+starts take about a second.
+
+**4. Check the result** in `try/work/report.md`. There are exactly four problems:
 
 | Date | Employee | Problem |
 | --- | --- | --- |

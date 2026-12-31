@@ -5,7 +5,8 @@ tasks.
 
 > [!WARNING]
 > The model decides which commands run. The container limits what they can reach, but it can't make a wrong
-> command right. Mount only copies of files, and use a key with few rights.
+> command right. Text in your files can mislead the model too, not only skills. So use only files that you
+> trust, mount only copies of them, and use a key with few rights.
 
 ## The command
 
@@ -13,7 +14,7 @@ tasks.
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   --cap-drop=all --security-opt=no-new-privileges --read-only --memory=1g \
   -e LLM_API_KEY \
-  -v ./example/config:/config:ro,Z -v ./example/work:/work:Z \
+  -v ./try/config:/config:ro,Z -v ./try/work:/work:Z \
   leanvik --config /config/agent.toml "Check expenses.csv and write the result to report.md."
 ```
 
@@ -23,18 +24,19 @@ podman run --rm --userns=keep-id:uid=1001,gid=1001 \
 | `--userns=keep-id:uid=1001,gid=1001` | The user in the image, 1001, becomes your own user outside. Without it, the agent can't write to `/work` on Linux. On a Mac, it works both ways |
 | `--cap-drop=all`, `--security-opt=no-new-privileges` | Commands get no special rights, and can't gain any |
 | `--read-only` | Commands can change only `/work` and temporary folders such as `/tmp` |
-| `--memory=1g` | A command that needs too much memory can't slow down your computer |
+| `--memory=1g` | Limits the memory of the agent and its commands. They can use the same amount of swap |
 | `-e LLM_API_KEY` | Passes the key on from your environment. Without a value here, the key isn't in the history of your shell |
-| `-v ./example/config:/config:ro,Z` | The settings and skills. `ro`: only for reading, so that no command can change them for the next task |
-| `-v ./example/work:/work:Z` | The workspace, where the agent reads and writes |
-| `Z` | For Linux with SELinux, such as RHEL and Fedora. It changes the label of the folder, so never use it for your home folder |
+| `-v ./try/config:/config:ro,Z` | The settings and skills. `ro`: only for reading, so that no command can change them for the next task |
+| `-v ./try/work:/work:Z` | The workspace, where the agent reads and writes |
+| `Z` | For Linux with SELinux, such as RHEL and Fedora. It gives the folder to this one container, so never use it for your home folder. See [several tasks](#several-tasks-at-the-same-time) |
 
 **What the container doesn't limit:**
 
 - **The network.** Commands can reach the internet, and also your local network.
-- **Everything in `/work`.** Commands can change and delete these files.
-- **The API key.** Programs that `exec` starts don't get it in their environment, but they could find it in
-  another way. See "Security" in the [specification](../SPEC.md#left-out-on-purpose).
+- **Everything in `/work`.** Commands can change and delete these files, and fill the disk.
+- **The processor.** To limit it, add for example `--cpus=2`.
+- **The API key.** Programs that `exec` starts don't get it in their environment, but every command can read
+  it from `/proc`, and send it away. See "Security" in the [specification](../SPEC.md#left-out-on-purpose).
 
 ## Your own task
 
@@ -61,6 +63,17 @@ total steps=3 input_tokens=8210 output_tokens=342 seconds=4.20
 
 `status=error` isn't always a problem, because the model sees the error and can try again. The
 [specification](../SPEC.md#names-of-the-settings) has all settings and exit codes.
+
+## Several tasks at the same time
+
+Give each task its own work folder, and share the settings with a small `z` instead of `Z`:
+
+```bash
+-v ./try/config:/config:ro,z -v ./try/work-1:/work:Z
+```
+
+On Linux with SELinux, a folder with `Z` belongs only to the container that started last. A task that still
+runs with the same folder would lose access to it.
 
 ## A model server on your own computer
 
@@ -92,7 +105,7 @@ Build it with `podman build -t my-leanvik .` and use `my-leanvik` in the command
 
 | Message | Reason |
 | --- | --- |
-| `Permission denied` for a file in `/work` or `/config` | `--userns` or `Z` is missing |
+| `Permission denied` for a file in `/work` or `/config` | `--userns` or `Z` is missing, or a second container uses the same folder with `Z` |
 | `trying again in 1 second`, with `Connection refused` | The address is wrong, or the server listens only on `127.0.0.1`, see above |
 | An error with `401` or `403` | The key is missing or wrong. Check that you ran `export LLM_API_KEY` |
 | An error with `404` | Often `base_url` without `/v1`, or a wrong model name |

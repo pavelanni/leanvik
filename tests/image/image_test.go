@@ -11,12 +11,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// podmanTimeout is the time limit for one call of podman.
-const podmanTimeout = 30 * time.Second
+// podmanTimeout is the time limit for one call of podman. The first container with another user mapping can
+// be slow, because Podman may have to copy the image.
+const podmanTimeout = 2 * time.Minute
 
 // waitingConfig has the address of a model server that doesn't exist. The agent tries to reach it for
 // 31 seconds, so the tests can look into a container that runs.
@@ -140,8 +142,8 @@ func TestImage_RemovesFinishedPrograms(t *testing.T) {
 	t.Parallel()
 	id := startAgent(t)
 	got := mustPodman(t, "exec", id, "sh", "-c",
-		`(sleep 0.2 & echo $!) >/tmp/pid; read -r pid </tmp/pid; [ -d /proc/$pid ] && echo started
-		sleep 1; [ -d /proc/$pid ] && cat /proc/$pid/stat; true`)
+		`(sleep 1 & echo $!) >/tmp/pid; read -r pid </tmp/pid; [ -d /proc/$pid ] && echo started
+		sleep 2; [ -d /proc/$pid ] && cat /proc/$pid/stat; true`)
 	if got != "started" {
 		t.Errorf("got %q, want a program that started and is gone", got)
 	}
@@ -168,6 +170,29 @@ func TestImage_StopsOnSignal(t *testing.T) {
 				t.Errorf("stderr = %q, want the error and the total at the end", lines)
 			}
 		})
+	}
+}
+
+// The options are those of the command in README.md. On macOS, writing also works without them.
+func TestImage_WorksWithDocumentedOptions(t *testing.T) {
+	t.Parallel()
+	config, work := t.TempDir(), t.TempDir()
+	got := shell(t, "echo new >/work/file; echo new 2>/dev/null >/config/file || echo refused",
+		"--userns=keep-id:uid=1001,gid=1001", "--cap-drop=all", "--security-opt=no-new-privileges",
+		"--read-only", "--memory=1g", "--volume", config+":/config:ro,Z", "--volume", work+":/work:Z")
+	if got != "refused" {
+		t.Errorf("writing to /config: %q, want an error", got)
+	}
+	file := filepath.Join(work, "file")
+	if text, err := os.ReadFile(file); err != nil || string(text) != "new\n" { //nolint:gosec // our own folder
+		t.Errorf("file in the work folder = %q, %v", text, err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := info.Sys().(*syscall.Stat_t).Uid; int(owner) != os.Getuid() {
+		t.Errorf("the file belongs to user %d, want %d", owner, os.Getuid())
 	}
 }
 
