@@ -31,6 +31,9 @@ The AI agent built a prototype of the image on macOS and on RHEL:
 
 - **One image for two processor types wasn't one command.** On a Mac with an ARM processor, the Rust compiler
   crashed when it ran in emulation for x86-64. So each part has to be built on a computer of its own kind.
+- **The first upload of the finished image was empty.** The two parts were fine, but the command that joins them
+  failed, and the AI agent's script went on. Its check of the result showed this at once, and nobody else
+  could see the image yet. The second script stops at every error.
 - **A test asked for the wrong address, and passed.** The mock server records the address but accepts every one.
   Other tests check it, so nothing was hidden, but the AI agent first thought that it had found a gap.
 
