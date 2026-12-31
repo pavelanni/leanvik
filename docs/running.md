@@ -114,6 +114,10 @@ Build it with `podman build -t my-leanvik .` and use `my-leanvik` in the command
 
 ## Without a container
 
-You can build the program with `make build` and run `rust/target/debug/leanvik` directly. Then **leave `exec`
-out of `allowed_tools`**, because a command can do everything that your user can do. The workspace is only the
-folder where commands start, not a limit.
+This is only for work on the agent itself, and only inside another sandbox, such as a virtual machine without
+your own files. Build the program with `make build`, and run `rust/target/debug/leanvik`.
+
+- **Change the settings.** `/work` and `/config/skills` in the example are paths in the container, and so is the
+  address `host.containers.internal`. Use your own folders and, for a server on the same computer, `localhost`.
+- **Leave `exec` out of `allowed_tools`** if the task doesn't need it. This lowers the risk, but it doesn't
+  replace the sandbox. The workspace is only the folder where commands start, not a limit for them.

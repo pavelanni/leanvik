@@ -89,6 +89,15 @@ The second AI agent found one important problem and seven small ones, and we fix
 - **No test used the documented options.** The new test for them found something else: on RHEL, the first start
   with these options took 33 seconds. Now the README says so.
 
+## Review by CodeRabbit
+
+CodeRabbit, an automatic reviewer on GitHub, found three small things, and we fixed them:
+
+- **The instructions were weaker than the specification.** They allowed running the agent without a sandbox if it
+  has no `exec`. They also didn't say that the example's paths exist only in the container.
+- **The check of the example data was too tolerant.** It would have read `24.1` as 2.41 EUR, and accepted an
+  approval without a name.
+
 ## Time and tokens
 
 | Session | Working time | New input tokens | Cached input tokens | Output tokens |

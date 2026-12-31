@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,9 @@ func TestExample_Works(t *testing.T) {
 	}
 }
 
+// approved matches the note for an expensive taxi. The name is required.
+var approved = regexp.MustCompile(`^approved by \S`)
+
 // The rules are the same as in the skill's references/limits.md.
 func TestExample_HasFourProblems(t *testing.T) {
 	file, err := os.Open(filepath.Join(exampleDir, "work", "expenses.csv"))
@@ -82,9 +86,10 @@ func TestExample_HasFourProblems(t *testing.T) {
 	meals := map[string]int{}
 	for _, row := range rows {
 		day, category, note := row[0]+" "+row[1], row[2], row[5]
-		cents, err := strconv.Atoi(strings.Replace(row[3], ".", "", 1))
-		if err != nil || !strings.Contains(row[3], ".") {
-			t.Fatalf("amount %q: %v", row[3], err)
+		euros, rest, _ := strings.Cut(row[3], ".")
+		cents, err := strconv.Atoi(euros + rest)
+		if err != nil || len(rest) != 2 {
+			t.Fatalf("amount %q, want a number with two decimal places", row[3])
 		}
 		switch category {
 		case "meals":
@@ -97,7 +102,7 @@ func TestExample_HasFourProblems(t *testing.T) {
 				add("hotel", day, cents)
 			}
 		case "taxi":
-			if cents > 50_00 && !strings.HasPrefix(note, "approved by ") {
+			if cents > 50_00 && !approved.MatchString(note) {
 				add("taxi", day, cents)
 			}
 		case "train", "supplies":
