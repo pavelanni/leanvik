@@ -22,9 +22,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 }
             }
             "exec" if args.len() == 4 => {
-                let .Some(_) = number(args[1]) else { return usage() }
-                let .Some(_) = number(args[2]) else { return usage() }
-                not_implemented()
+                let .Some(seconds) = number(args[1]) else { return usage() }
+                let .Some(max_bytes) = number(args[2]) else { return usage() }
+                exec.run(args[3], seconds, max_bytes)?
             }
             "mcp-stdio" if args.len() >= 2 => not_implemented()
             "mcp-http" if args.len() == 2 => not_implemented()
