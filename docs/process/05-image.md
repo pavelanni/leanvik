@@ -31,12 +31,17 @@ The AI agent built a prototype of the image on macOS and on RHEL:
 
 - **One image for two processor types wasn't one command.** On a Mac with an ARM processor, the Rust compiler
   crashed when it ran in emulation for x86-64. So each part has to be built on a computer of its own kind.
+- **The first upload of the finished image was empty.** The two parts were fine, but the command that joins them
+  failed, and the AI agent's script went on. Its check of the result showed this at once, and nobody else
+  could see the image yet. The second script stops at every error.
 - **A test asked for the wrong address, and passed.** The mock server records the address but accepts every one.
   Other tests check it, so nothing was hidden, but the AI agent first thought that it had found a gap.
 
 ## What the person decided
 
 - The image is published on quay.io.
+- Each language gets its own tags and its own image, and the same first two numbers mean the same scope. The
+  first tag was `v0.1.0`, without a language. We replaced it with `rust/v0.1.0` on the same day.
 - It has only a few basic programs, without Python or `git`. The instructions show how to add some.
 - We test with Podman first. OpenShift comes later.
 

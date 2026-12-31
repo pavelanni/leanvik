@@ -395,6 +395,19 @@ It tests the specification: where two versions behave differently, the text wasn
   the MCP SDK for Rust, are marked.
 - The tests don't use the program's code, so one set of tests works for all languages.
 
+### Versions
+
+- **Each language has its own tags and its own image:** `rust/v0.1.0` and `leanvik-rust:0.1.0`, or `blood/v0.1.0`
+  and `leanvik-blood:0.1.0`. The program is called `leanvik` in all of them.
+- **The first two numbers are the scope,** the same for all languages. 0.1 is everything here except MCP, and
+  0.2 adds MCP. Two versions with the same scope pass the same tests.
+- **The last number belongs to one language,** for fixes that don't change the scope.
+- **The languages stay more or less in sync:** a new feature, such as MCP, gets its rules and tests once, and
+  then comes to Rust and Blood at about the same time.
+- **The specification has no version of its own.** Each tag has the text and the tests that it passed.
+
+### State of the languages
+
 **State on 2026-12-27, read in the two repositories, nothing built or run:**
 
 | | Rust | Rattle | Blood |
