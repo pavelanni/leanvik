@@ -24,6 +24,10 @@ const MAX_WAIT: Duration = Duration::from_secs(30);
 /// The longest wait that a server can ask for.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(120);
 
+/// How the TLS library starts its error for a certificate that it refuses. reqwest reports it only as a failed
+/// connection, and the type of the error would need one more direct dependency.
+const REFUSED_CERTIFICATE: &str = "invalid peer certificate";
+
 /// The fields that servers use for the model's reasoning. There is no standard. The last one is a list, and
 /// some models check it.
 const REASONING_FIELDS: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_details"];
@@ -169,11 +173,13 @@ enum RequestError {
 impl From<reqwest::Error> for RequestError {
     fn from(error: reqwest::Error) -> RequestError {
         // A timeout after sending: the model could still be busy with the request.
-        if error.is_timeout() && !error.is_connect() {
-            return RequestError::Permanent(describe(error));
+        let after_sending = error.is_timeout() && !error.is_connect();
+        let message = describe(error);
+        if after_sending || message.contains(REFUSED_CERTIFICATE) {
+            return RequestError::Permanent(message);
         }
         RequestError::Temporary {
-            message: describe(error),
+            message,
             retry_after: None,
         }
     }
@@ -270,13 +276,15 @@ impl Client {
         let retry_after = response.headers().get(RETRY_AFTER).and_then(seconds);
         let body = response.bytes().await;
         if !status.is_success() {
-            // The status counts, also if the connection broke before the end of the text.
+            // The status counts, also if the connection broke before the end of the text. But after a timeout,
+            // the same request could take just as long again.
+            let timed_out = body.as_ref().is_err_and(reqwest::Error::is_timeout);
             let text = body.map_or_else(describe, |body| error_text(&body));
             let message = match text {
                 text if text.is_empty() => status.to_string(),
                 text => format!("{status}: {text}"),
             };
-            if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+            if !timed_out && (status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS) {
                 return Err(RequestError::Temporary {
                     message,
                     retry_after,

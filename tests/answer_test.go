@@ -188,7 +188,7 @@ func TestR02_HintForLargeFiles(t *testing.T) {
 // With a real model, a text that was cut at the end of a line lost the line break. A hint fixes that, but it
 // doubles a break that is already there.
 func TestR02_HintForLineBreaks(t *testing.T) {
-	for text, want := range map[string]bool{"one": true, "one\n": false, "one ": false} {
+	for text, want := range map[string]bool{"one": true, "one\t": true, "one\n": false, "one ": false} {
 		m := newMockModel(t, answer("length", text), textReply("two"))
 		wantAnswer(t, runWithConfig(t, m.config("")), text+"two\n")
 		request := rolesAndTexts(t, m.request(t, 1), 1)[0]

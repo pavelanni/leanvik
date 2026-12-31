@@ -212,8 +212,9 @@ Each rule is one test or more.
 
 - **R1 Failed requests:** retry 429, 5xx and failed connections, also timeouts while connecting and
   connections that break before the answer is complete. Wait longer each time, and respect `Retry-After`.
-  Don't retry if the request was sent and then timed out. Don't follow redirects, because they could send
-  the messages to another server. Details:
+  Don't retry if the request was sent and then timed out, also if the status was already there. Don't retry if
+  the agent refused the server's certificate. Don't follow redirects, because they could send the messages to
+  another server. Details:
   - The waits are 1, 2, 4, 8 and 16 seconds, then always 30. Each step starts again with 1 second and with
     all attempts.
   - If `Retry-After` asks for a longer wait, the agent waits that long. If it asks for more than 120

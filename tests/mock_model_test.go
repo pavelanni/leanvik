@@ -21,6 +21,7 @@ type reply struct {
 	header map[string]string
 	delay  time.Duration // Ends early if the client is gone.
 	drop   bool          // Closes the connection without an answer.
+	hang   time.Duration // Waits after the body before it ends the answer. Ends early if the client is gone.
 }
 
 // request is what the agent sent.
@@ -97,6 +98,13 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(next.status)
 	}
 	_, _ = io.WriteString(w, next.body)
+	if next.hang > 0 {
+		_ = http.NewResponseController(w).Flush() // Otherwise, the agent wouldn't get the status before the end.
+		select {
+		case <-time.After(next.hang):
+		case <-r.Context().Done():
+		}
+	}
 }
 
 // request returns the request with this index. It stops the test if the agent didn't send it.
