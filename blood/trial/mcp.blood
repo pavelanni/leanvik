@@ -79,11 +79,11 @@ pub fn mcp_http(url: str, token: Option<str>) -> u8
     let tool = tool_name()
     try {
         let client = connect_http(url, token)?
+        // Also after an error: a server with sessions keeps ours until we delete it.
+        defer client.close()
         print_protocol(client.protocol_version())?
         print_tools(client.list_tools()?)?
-        let outcome = client.call_tool(tool, .Some(arguments(tool)?))?
-        client.close()
-        print_outcome(outcome)?
+        print_outcome(client.call_tool(tool, .Some(arguments(tool)?))?)?
     } catch {
         mcp.http.Client.Error { inner, .. } => report(url, inner.message)
         mcp.Error { message, .. } => report(url, message)

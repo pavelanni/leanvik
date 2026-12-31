@@ -289,7 +289,10 @@ func TestModel_BrokenAnswer(t *testing.T) {
 
 func TestModel_NotJSON(t *testing.T) {
 	t.Parallel()
-	for _, body := range []string{"", "<html>", `{"choices": []}`, `{"choices": [{"message": 7}]}`} {
+	for _, body := range []string{
+		"", "<html>", `{"choices": []}`, `{"choices": [{"message": 7}]}`,
+		`{"choices": [{"message": {}}]}`, `{"choices": [{"message": {"content": " \n"}}]}`,
+	} {
 		t.Run(body, func(t *testing.T) {
 			server := newFake(t, 200, body)
 			server.Start()

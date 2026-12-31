@@ -36,7 +36,7 @@ measured the times, the sizes and the memory by hand.
 | Q4 | Does JSON survive, with unknown fields and the model's reasoning? | Yes, even a number like `1e400` stays as it is | `TestModel_JSON` |
 | Q5 | Does the whole process group stop? | Yes. We ran these tests 50 times, without a failure | `TestExec_TimeLimitStopsGroup`, `TestExec_BackgroundEnds` |
 | Q6 | Does memory stay limited while a command prints without end? | Yes | `TestExec_LargeOutput` |
-| Q7 | Can it react to `SIGINT` and `SIGTERM` while a command or an MCP call runs? | Yes. It took less than 0.1 seconds, and the tests allow 1 second | `TestExec_Signals`, `TestMCP_Signals` |
+| Q7 | Can it react to `SIGINT` and `SIGTERM` while a command or an MCP call over stdio runs? | Yes. It took less than 0.1 seconds, and the tests allow 1 second | `TestExec_Signals`, `TestMCP_Signals` |
 | Q8 | Can a command start without our secrets in its environment? | Yes. On Linux, it can still read them from `/proc`, as the specification says | `TestExec_NoSecrets` |
 | Q9 | Does an MCP call work over stdio and HTTP? | Yes, over HTTP with a workaround, see below | `TestMCP_Stdio`, `TestMCP_HTTP` |
 
@@ -50,8 +50,9 @@ For Q10, the numbers, measured by hand. The Rust version is the whole agent, so 
 | Peak memory, model over HTTP | 4.0 MB | 6.0 MB |
 | Peak memory, model over HTTPS | 6.5 MB | 7.2 MB |
 
-**With a real model,** over HTTPS with AWS-LC and a temporary key: the model read a file, wrote one and answered, in
-3 requests and 6 seconds. The files were invented, only the messages were real.
+**With a real model,** over HTTPS with AWS-LC and a temporary key: the model asked to read a file and to write one, and
+then answered, in 3 requests and 6 seconds. The trial has no real tools: it answered each call with `ok`, and touched no
+files.
 
 ## Limits that we know
 
@@ -97,6 +98,11 @@ One fix had a dangerous mistake. Blood's `pid()` returns 0 after the end of a pr
 caller's own group. The test run stopped itself and the shell around it. Now the number is read at the start.
 
 After the fixes, we broke the program on purpose in four ways, and the new tests caught all of them.
+
+CodeRabbit then found seven minor points, and we fixed six. The most useful ones: the wait for late output ignored
+signals, a failed call left its session open on the MCP server, and this page said that the real model had read and
+written files, although it had only asked for it. The seventh can't happen: the program refuses a key with a tab before
+it sends anything.
 
 ## What the person decided
 

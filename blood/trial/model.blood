@@ -39,6 +39,10 @@ pub fn model.run(url: str, timeout_ms: u64) -> u8
         let count = if calls is .Some(list) { list.len() } else { 0 }
         if count == 0 {
             let text = text_at(message, "content")
+            if std.text.trim_view(text).is_empty() {
+                std.sys.Stdio.eprintln("error: answer: no text")
+                return FAILED
+            }
             std.sys.Stdio.write_out("text $text\n")?
             return 0
         }

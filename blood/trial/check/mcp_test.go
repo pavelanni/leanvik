@@ -4,9 +4,15 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -104,12 +110,12 @@ func TestMCP_ToolFails(t *testing.T) {
 
 func TestMCP_ServerEnds(t *testing.T) {
 	t.Parallel()
-	eachTransport(t, "die", wantQuickError)
+	eachTransport(t, "die", wantQuickError("MCP server stdout closed (exited with code 3)", "HTTP response body read error"))
 }
 
 func TestMCP_ServerHangs(t *testing.T) {
 	t.Parallel()
-	eachTransport(t, "hang", wantQuickError)
+	eachTransport(t, "hang", wantQuickError("no answer after 3 seconds", "HTTP request timed out"))
 }
 
 // The server starts a program in the background, which doesn't end when its input closes.
@@ -125,23 +131,52 @@ func TestMCP_Signals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			script := `sleep 30 & echo $! > pid; exec "$0"`
-			interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
+			wantGone(t, interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
 				return command(ctx, []string{token, "TRIAL_TOOL=hang"}, "mcp-stdio", "sh", "-c", script, mcpServer)
-			}, c.delay, c.signal)
+			}, c.delay, c.signal))
 		})
 	}
 }
 
-func wantQuickError(t *testing.T, r result) {
-	t.Helper()
-	wantError(t, r, 1, "")
-	if !strings.Contains(r.stdout, "tool add\n") {
-		t.Errorf("stdout %q: it failed before the call", r.stdout)
+// wantQuickError checks that the call failed with one of these reasons, not for example because the tool is unknown.
+func wantQuickError(reasons ...string) func(*testing.T, result) {
+	return func(t *testing.T, r result) {
+		t.Helper()
+		wantError(t, r, 1, "")
+		if !strings.Contains(r.stdout, "tool add\n") {
+			t.Errorf("stdout %q: it failed before the call", r.stdout)
+		}
+		if !slices.ContainsFunc(reasons, func(reason string) bool { return strings.Contains(r.stderr, reason) }) {
+			t.Errorf("stderr %q, want one of %q", r.stderr, reasons)
+		}
+		if r.took > 5*time.Second {
+			t.Errorf("took %v", r.took)
+		}
+		t.Logf("%v %s", r.took, r.stderr)
 	}
-	if r.took > 5*time.Second {
-		t.Errorf("took %v", r.took)
+}
+
+// A server with sessions keeps each one until the client deletes it, also after a failed call.
+func TestMCP_SessionEnds(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"add", "fail", "hang"} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + startMCP(t)}
+			var deleted atomic.Int32
+			proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(target)
+				if r.In.Method == http.MethodDelete && r.In.Header.Get("Mcp-Session-Id") != "" {
+					deleted.Add(1)
+				}
+			}})
+			defer proxy.Close()
+			r := run(t, []string{token, "TRIAL_TOOL=" + tool}, "mcp-http", proxy.URL+"/mcp")
+			if !strings.Contains(r.stdout, "tool add\n") || deleted.Load() != 1 {
+				t.Errorf("%d sessions deleted, stdout %q, stderr %q", deleted.Load(), r.stdout, r.stderr)
+			}
+		})
 	}
-	t.Logf("%v %s", r.took, r.stderr)
 }
 
 func TestMCP_NotReachable(t *testing.T) {

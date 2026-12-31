@@ -104,11 +104,11 @@ priv fn run_group(command: std.sys.Command, seconds: u64, mut kept: Kept) -> End
             // Usually, the output ends now. A program that left the group may still write: it gets one more second.
             stop_group(shell)
             let end = std.sys.Clock.now() + SECOND_NS
-            while open {
-                let now = std.sys.Clock.now()
-                if now >= end { break }
-                open = read_chunk(mut child, mut chunk, mut kept, end - now)? != 0
+            while open && std.sys.Clock.now() < end {
+                if std.sys.Signals.try_recv(signals)? is .Some(signal) { return .Stopped(signal) }
+                open = read_chunk(mut child, mut chunk, mut kept, SLICE_NS)? != 0
             }
+            if std.sys.Signals.try_recv(signals)? is .Some(signal) { return .Stopped(signal) }
             return .Exited(exit_code(exit))
         }
     }

@@ -111,16 +111,20 @@ func TestExec_ClosedOutput(t *testing.T) {
 	}
 }
 
+// setsid is a command that starts another one in its own session. macOS doesn't have it.
+func setsid() string {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		return `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV'`
+	}
+	return "setsid"
+}
+
 // The program with its own session survives, as in the Rust version. We read what it writes for one more second,
 // but it must not hold up the result for longer.
 func TestExec_OwnSession(t *testing.T) {
 	t.Parallel()
-	setsid := "setsid"
-	if _, err := exec.LookPath("setsid"); err != nil {
-		setsid = `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV'`
-	}
 	dir := t.TempDir()
-	r := execIn(t, dir, nil, 10, 1000, setsid+` sh -c 'echo $$ > pid; sleep 0.5; echo late; sleep 8' &
+	r := execIn(t, dir, nil, 10, 1000, setsid()+` sh -c 'echo $$ > pid; sleep 0.5; echo late; sleep 8' &
 		until [ -s pid ]; do sleep 0.02; done; echo hi`)
 	wantOutput(t, r, "hi\nlate\n[exit code: 0]\n", 3*time.Second)
 	pid := readPID(t, dir)
@@ -167,9 +171,9 @@ func TestExec_Bytes(t *testing.T) {
 	}
 }
 
-// interrupt starts cmd, waits for the file "pid" in dir and then for delay, and sends the signal. Both the trial
-// and the process in the file must end.
-func interrupt(t *testing.T, dir string, cmd func(context.Context) *exec.Cmd, delay time.Duration, signal syscall.Signal) {
+// interrupt starts cmd, waits for the file "pid" in dir and then for delay, and sends the signal. It returns the
+// number from the file.
+func interrupt(t *testing.T, dir string, cmd func(context.Context) *exec.Cmd, delay time.Duration, signal syscall.Signal) int {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -194,7 +198,7 @@ func interrupt(t *testing.T, dir string, cmd func(context.Context) *exec.Cmd, de
 	}
 	name := map[syscall.Signal]string{syscall.SIGINT: "SIGINT", syscall.SIGTERM: "SIGTERM"}[signal]
 	wantError(t, r, 1, "stopped by "+name+"\n")
-	wantGone(t, pid)
+	return pid
 }
 
 func TestExec_Signals(t *testing.T) {
@@ -203,11 +207,21 @@ func TestExec_Signals(t *testing.T) {
 		t.Run(signal.String(), func(t *testing.T) {
 			t.Parallel()
 			// The file has the number of the child, not of the shell: the whole group must end.
-			interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
+			wantGone(t, interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
 				return command(ctx, nil, "exec", "15", "1000", "sleep 30 & echo $! > pid; wait")
-			}, 0, signal)
+			}, 0, signal))
 		})
 	}
+}
+
+// The shell has ended, but a program with its own session holds the output open.
+func TestExec_SignalAfterEnd(t *testing.T) {
+	t.Parallel()
+	pid := interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
+		return command(ctx, nil, "exec", "15", "1000", setsid()+` sh -c 'echo $$ > pid; sleep 8' &
+			until [ -s pid ]; do sleep 0.02; done`)
+	}, 300*time.Millisecond, syscall.SIGTERM)
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 func TestExec_NoSecrets(t *testing.T) {
