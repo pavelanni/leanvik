@@ -1,0 +1,61 @@
+date,employee,category,amount_eur,receipt,note
+2026-11-03,Aisha Khan,supplies,43.80,yes,notebooks
+2026-11-03,Ben Okafor,hotel,162.50,yes,customer visit
+2026-11-04,Aisha Khan,meals,12.90,no,lunch
+2026-11-04,Ben Okafor,meals,9.00,yes,dinner
+2026-11-05,Emma Rossi,meals,14.80,yes,lunch
+2026-11-05,Aisha Khan,hotel,155.00,yes,customer visit
+2026-11-05,David Lindqvist,hotel,180.00,yes,customer visit
+2026-11-05,Ben Okafor,meals,15.00,yes,dinner
+2026-11-06,Ben Okafor,taxi,12.90,yes,station
+2026-11-06,Carla Mendes,taxi,39.20,yes,customer visit
+2026-11-06,Emma Rossi,taxi,21.50,no,customer visit
+2026-11-09,David Lindqvist,hotel,119.20,yes,customer visit
+2026-11-09,Emma Rossi,meals,17.90,yes,breakfast
+2026-11-09,Aisha Khan,meals,22.20,yes,dinner
+2026-11-10,Ben Okafor,hotel,214.00,yes,trade fair
+2026-11-10,Carla Mendes,meals,12.80,yes,dinner
+2026-11-11,Ben Okafor,supplies,51.20,yes,notebooks
+2026-11-11,Carla Mendes,train,134.90,yes,customer visit
+2026-11-11,David Lindqvist,taxi,9.80,yes,airport
+2026-11-12,Carla Mendes,meals,21.50,yes,lunch
+2026-11-12,Carla Mendes,meals,14.90,yes,breakfast
+2026-11-12,Carla Mendes,meals,37.00,yes,dinner
+2026-11-12,Ben Okafor,meals,31.00,yes,dinner
+2026-11-13,Aisha Khan,train,46.50,yes,trade fair
+2026-11-13,Ben Okafor,taxi,24.00,yes,customer visit
+2026-11-13,Carla Mendes,meals,29.80,yes,dinner
+2026-11-13,Emma Rossi,train,140.50,yes,team meeting
+2026-11-16,Ben Okafor,taxi,31.80,yes,customer visit
+2026-11-16,Carla Mendes,taxi,39.00,yes,station
+2026-11-17,Aisha Khan,taxi,82.00,yes,approved by Emma Rossi
+2026-11-17,Emma Rossi,hotel,152.50,yes,team meeting
+2026-11-18,David Lindqvist,taxi,38.50,yes,airport
+2026-11-18,Ben Okafor,train,24.00,yes,customer visit
+2026-11-18,Emma Rossi,meals,36.00,yes,dinner
+2026-11-18,Carla Mendes,taxi,40.90,yes,airport
+2026-11-18,Emma Rossi,meals,24.00,yes,lunch
+2026-11-19,Aisha Khan,hotel,140.20,yes,customer visit
+2026-11-19,Carla Mendes,meals,11.20,yes,lunch
+2026-11-19,Emma Rossi,meals,24.20,no,lunch
+2026-11-19,David Lindqvist,supplies,38.90,no,adapter
+2026-11-20,David Lindqvist,meals,22.80,yes,breakfast
+2026-11-20,Ben Okafor,supplies,25.00,no,printer paper
+2026-11-20,Aisha Khan,meals,14.80,no,lunch
+2026-11-23,Emma Rossi,meals,21.50,yes,lunch
+2026-11-23,Ben Okafor,supplies,13.80,yes,batteries
+2026-11-23,Aisha Khan,meals,25.80,yes,breakfast
+2026-11-24,Carla Mendes,taxi,41.90,yes,customer visit
+2026-11-24,Emma Rossi,taxi,67.50,yes,late train
+2026-11-25,David Lindqvist,train,91.00,yes,customer visit
+2026-11-25,Carla Mendes,taxi,27.90,yes,station
+2026-11-25,Aisha Khan,meals,17.20,yes,lunch
+2026-11-25,Ben Okafor,train,97.00,yes,team meeting
+2026-11-25,Emma Rossi,taxi,44.00,yes,airport
+2026-11-26,Carla Mendes,taxi,50.00,yes,airport
+2026-11-26,David Lindqvist,train,19.00,yes,trade fair
+2026-11-26,Ben Okafor,train,16.80,yes,team meeting
+2026-11-26,Emma Rossi,taxi,12.80,yes,customer visit
+2026-11-27,Ben Okafor,meals,28.00,yes,dinner
+2026-11-27,David Lindqvist,train,112.00,yes,trade fair
+2026-11-27,Aisha Khan,supplies,23.00,yes,cable

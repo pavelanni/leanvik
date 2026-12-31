@@ -8,13 +8,13 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > deliberately leaves out parts that production agents need. Don't use it for production work.
 >
 > **Run it only in a container or sandbox.** The agent can run any command that the model asks for,
-> and it follows the text of its skills. Use only skills that you trust, and don't give it access to
-> secrets or data that you can't afford to lose or leak.
+> and it follows the text of its skills. Text in the files that it reads can mislead it too. Use only
+> skills and files that you trust, and don't give it access to secrets or data that you can't afford to
+> lose or leak.
 
-**Status on 2026-12-30:** there is a [specification](SPEC.md) and the start of the first version, in
-Rust. The agent can work on a task with the tools `exec`, `read_file` and `write_file`, and it can use
-skills. For the first version to share, only a container image is still missing. That version will come
-without MCP, which follows after it.
+**Status on 2026-12-30:** this is the first version to share, in Rust. The agent works on a task with the
+tools `exec`, `read_file` and `write_file`, and it can use skills. Support for MCP servers comes next. An AI
+agent wrote most of the code, see [How it is built](#how-it-is-built).
 
 ## Why this project exists
 
@@ -30,13 +30,13 @@ Leanvik started from two other projects:
 Leanvik turns these lessons into a short specification, and then into an agent that is small enough
 to read. "Lean" is a design choice, not a property of one product or language.
 
-## What it will do
+## What it does
 
 | Part | What it does |
 | --- | --- |
 | Loop | Asks the model, runs its tool calls, and repeats until the model answers |
 | Model | Any server with an OpenAI-compatible API |
-| Tools | Runs commands, reads and writes files, and uses tools from MCP servers |
+| Tools | Runs commands, reads and writes files. Tools from MCP servers come next |
 | Skills | Reads instructions in the [Agent Skills](https://agentskills.io/specification) format |
 
 The [specification](SPEC.md) has the exact behavior, and the lesson behind many of the rules.
@@ -59,12 +59,64 @@ audit logs. If you need a lean runtime for more than a demo, look at Tarvik firs
 - **One set of tests:** the tests run the finished program from outside, so they work for all
   languages.
 - **The process is part of the demo:** we record the prompts, the mistakes, the decisions that a
-  person had to make, the time and the tokens.
+  person had to make, the time and the tokens. The pages are in [docs/process](docs/process).
 - **Mostly written by an AI agent, for now:** the plan was that a person writes a part of each step and
   can explain all code. We [paused this](docs/rust-design.md#change-of-plan) to have a first version
   sooner. A person still checks the behavior and makes the decisions.
 
-## Build and test
+## Try it
+
+You need [Podman](https://podman.io/) 4.3 or later, and a model server with an OpenAI-compatible API. The
+model must support tool calls. You don't need Rust or Go. On a Mac, Podman also needs its virtual machine:
+`podman machine init --now`.
+
+**1. Get the code and build the image.** This takes a few minutes at most:
+
+```bash
+git clone https://github.com/pavelanni/leanvik.git
+cd leanvik
+podman build -t leanvik rust
+```
+
+**2. Copy the example and set your model.** Git ignores the folder `try`, so the address of your server can't
+get into a commit. Change `base_url` and `name` at the end of `try/config/agent.toml`. If your server needs a
+key, put it into the environment variable `LLM_API_KEY`, never into the file:
+
+```bash
+cp -r example try
+read -rs LLM_API_KEY && export LLM_API_KEY
+```
+
+**3. Run the example.** The agent checks a list of 60 invented expenses. A skill in `try/config/skills` has the
+rules:
+
+```bash
+podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  --cap-drop=all --security-opt=no-new-privileges --read-only --memory=1g \
+  -e LLM_API_KEY \
+  -v ./try/config:/config:ro,Z -v ./try/work:/work:Z \
+  leanvik --config /config/agent.toml "Check expenses.csv and write the result to report.md."
+```
+
+On Linux, the first start can take half a minute, because Podman copies the image for the user mapping. Later
+starts take about a second.
+
+**4. Check the result** in `try/work/report.md`. There are exactly four problems:
+
+| Date | Employee | Problem |
+| --- | --- | --- |
+| 2026-11-10 | Ben Okafor | A hotel for 214 EUR. The limit is 180 |
+| 2026-11-12 | Carla Mendes | Three meals for 73.40 EUR together. The limit is 60 for each day |
+| 2026-11-19 | David Lindqvist | No receipt for 38.90 EUR |
+| 2026-11-24 | Emma Rossi | A taxi for 67.50 EUR without approval. The limit is 50 |
+
+With our model, 13 of 13 runs found these four and nothing else, in 5 to 9 seconds. Other models can give other
+results.
+
+[Running Leanvik](docs/running.md) explains the options of the command, how to use your own tasks and skills,
+and what to do if something doesn't work.
+
+## Build and test the code
 
 You need [rustup](https://rustup.rs/), Go 1.27.5 and
 [golangci-lint](https://golangci-lint.run/) 2.16.0. Then run:
@@ -73,44 +125,12 @@ You need [rustup](https://rustup.rs/), Go 1.27.5 and
 make check
 ```
 
-It builds the program and runs the same checks as CI. The first run downloads the Rust version that
+It builds the program and runs the same checks as CI, except for the image. For that, run
+`make image test-image`, which needs Podman. The first run downloads the Rust version that
 `rust/rust-toolchain.toml` names.
 
 If you also have Rust from Homebrew, `~/.cargo/bin` must come first in your `PATH`. Otherwise the
 pinned version is ignored without a warning. `which cargo` shows which one you use.
-
-## Try it
-
-You need a model server with an OpenAI-compatible API. Write the settings to `agent.toml`:
-
-```toml
-system_prompt = "You are a careful office assistant."
-allowed_tools = ["read_file", "write_file"]
-workspace = "work"
-
-[model]
-base_url = "http://localhost:8000/v1"
-name = "my-model"
-```
-
-If your server needs a key, put it into the environment variable `LLM_API_KEY`, never into the file. Then
-create the folder `work` with a text file in it, and run:
-
-```bash
-make build
-rust/target/debug/leanvik --config agent.toml "Read notes.txt and write a summary to summary.md."
-```
-
-To use skills, add `skills_dir = "skills"` next to `workspace`. Each folder in it with a `SKILL.md` is a skill.
-The model sees their names and descriptions, and reads the rest when it needs it. If a skill doesn't work, a
-`warning:` line says why.
-
-To let the model run commands, add `"exec"` to `allowed_tools`, but **only inside a container or sandbox**. A
-command can do everything that your user can do. `workspace` is only the folder where it starts, not a limit.
-An image for this comes with one of the next steps.
-
-The [specification](SPEC.md#names-of-the-settings) has all settings. The agent refuses those that it doesn't
-support yet.
 
 ## Dependencies
 

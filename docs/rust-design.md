@@ -101,8 +101,12 @@ Makefile             build, lint, test: the same commands for people and CI
 .github/workflows/   CI
 docs/rust-design.md
 docs/process/        one page per PR
+docs/running.md      how to use the image
+example/             a task to try: config/ with settings and a skill, work/ with the data
 tests/               Go module: tests, mock model server, mock MCP server
+  image/             tests of the container image
 rust/                Cargo project
+  Containerfile      the container image
   src/main.rs        command line, exit codes
   src/config.rs      settings
   src/model.rs       requests to the model, retries
@@ -143,6 +147,9 @@ How they work **(proposed)**:
 - Tests of the agent's time limits use limits of 1 or 2 seconds, because the settings are whole
   seconds. Tests of the Go helpers can use shorter ones.
 
+**The image** has a few tests of its own in `tests/image`, for example that it stops quickly and works with any
+user. `make test-image` runs them, and then all other tests again inside the image, with the program in it.
+
 Only unit tests for small pure functions, such as cutting text, are in Rust.
 
 ## Toolchain and dependencies
@@ -178,10 +185,12 @@ Not used **(proposed)**:
   exercise and show how errors work in Rust. So far, there is only one.
 
 `reqwest` reads the certificates of the system when the agent starts, also for an address with `http://`. So
-the container image in PR 5 needs the package `ca-certificates`.
+the container image needs the package `ca-certificates`. Red Hat's image UBI minimal, on which ours is built,
+has it.
 
-The image also needs a small init process such as `tini`. Programs that `exec` stops in the background become
-children of process 1. If that is the agent, nobody removes them from the process table.
+The image also needs a small init process. Programs that `exec` stops in the background become children of
+process 1. If that is the agent, nobody removes them from the process table. We use `catatonit`, which Podman
+uses too. The better known `tini` isn't in the package repositories of UBI.
 
 The loop runs in one thread. Since PR 3, there is a second one that only waits for `SIGINT` and `SIGTERM`,
 because the first one can't react while nobody reads its output.

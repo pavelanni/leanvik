@@ -5,3 +5,7 @@ docs/dev/
 
 # Build output
 /rust/target/
+/build/
+
+# A copy of the example, with your own settings
+/try/
