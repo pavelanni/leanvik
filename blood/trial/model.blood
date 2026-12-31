@@ -1,6 +1,7 @@
 namespace trial
 
-pub const MAX_STEPS: u64 = 10
+/// Enough for the mock model, and a limit for the cost of a real one.
+pub const MAX_STEPS: u64 = 3
 const KEY_NAME: str = "LLM_API_KEY"
 const TASK: str = "Read /data/contracts/a.txt and write /data/out/a.json"
 const TOOLS: str = r#"[
