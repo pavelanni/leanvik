@@ -61,7 +61,8 @@ func run(t *testing.T, env []string, args ...string) result {
 	return finish(t, ctx, cmd)
 }
 
-// finish runs a prepared command. It fails the test if a process still holds the output one second after the end.
+// finish runs a prepared command. If it succeeds, but a process still holds the output one second after the end,
+// the test fails.
 func finish(t *testing.T, ctx context.Context, cmd *exec.Cmd) result {
 	t.Helper()
 	var stdout, stderr bytes.Buffer

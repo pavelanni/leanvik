@@ -111,19 +111,23 @@ func TestExec_ClosedOutput(t *testing.T) {
 	}
 }
 
-// The program with its own session survives, as in the Rust version. But it must not hold up the result.
+// The program with its own session survives, as in the Rust version. We read what it writes for one more second,
+// but it must not hold up the result for longer.
 func TestExec_OwnSession(t *testing.T) {
 	t.Parallel()
-	setsid := "setsid sleep 5 & "
+	setsid := "setsid"
 	if _, err := exec.LookPath("setsid"); err != nil {
-		setsid = `perl -MPOSIX -e 'POSIX::setsid(); sleep 5' & sleep 0.3; `
+		setsid = `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV'`
 	}
 	dir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := command(ctx, nil, "exec", "10", "1000", setsid+"echo hi")
-	cmd.Dir = dir
-	wantOutput(t, finish(t, ctx, cmd), "hi\n[exit code: 0]\n", 3*time.Second)
+	r := execIn(t, dir, nil, 10, 1000, setsid+` sh -c 'echo $$ > pid; sleep 0.5; echo late; sleep 8' &
+		until [ -s pid ]; do sleep 0.02; done; echo hi`)
+	wantOutput(t, r, "hi\nlate\n[exit code: 0]\n", 3*time.Second)
+	pid := readPID(t, dir)
+	if !alive(pid) {
+		t.Error("the program with its own session was stopped")
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 func TestExec_LargeOutput(t *testing.T) {
@@ -163,35 +167,53 @@ func TestExec_Bytes(t *testing.T) {
 	}
 }
 
-func TestExec_Sigterm(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
+// interrupt starts cmd, waits for the file "pid" in dir and then for delay, and sends the signal. Both the trial
+// and the process in the file must end.
+func interrupt(t *testing.T, dir string, cmd func(context.Context) *exec.Cmd, delay time.Duration, signal syscall.Signal) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := command(ctx, nil, "exec", "15", "1000", "echo $$ > pid; sleep 30; true")
-	cmd.Dir = dir
+	trial := cmd(ctx)
+	trial.Dir = dir
 	results := make(chan result, 1)
 	go func() {
 		defer close(results)
-		results <- finish(t, ctx, cmd)
+		results <- finish(t, ctx, trial)
 	}()
 	pid := readPID(t, dir)
+	time.Sleep(delay)
 	sent := time.Now()
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := trial.Process.Signal(signal); err != nil {
 		t.Fatal(err)
 	}
 	r := <-results
-	if took := time.Since(sent); took > 2*time.Second {
+	took := time.Since(sent)
+	t.Logf("ended %v after the signal", took)
+	if took > time.Second {
 		t.Errorf("ended %v after the signal", took)
 	}
-	wantError(t, r, 1, "stopped by SIGTERM")
+	name := map[syscall.Signal]string{syscall.SIGINT: "SIGINT", syscall.SIGTERM: "SIGTERM"}[signal]
+	wantError(t, r, 1, "stopped by "+name+"\n")
 	wantGone(t, pid)
+}
+
+func TestExec_Signals(t *testing.T) {
+	t.Parallel()
+	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(signal.String(), func(t *testing.T) {
+			t.Parallel()
+			// The file has the number of the child, not of the shell: the whole group must end.
+			interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
+				return command(ctx, nil, "exec", "15", "1000", "sleep 30 & echo $! > pid; wait")
+			}, 0, signal)
+		})
+	}
 }
 
 func TestExec_NoSecrets(t *testing.T) {
 	t.Parallel()
-	r := execIn(t, t.TempDir(), []string{"LLM_API_KEY=dummy-key-123", "OTHER=1"}, 10, 10000, "env")
-	if r.code != 0 || !strings.Contains(r.stdout, "OTHER=1\n") || strings.Contains(r.stdout, "dummy-key-123") {
+	r := execIn(t, t.TempDir(), []string{"LLM_API_KEY=dummy-key-123", token, "OTHER=1"}, 10, 10000, "env")
+	if r.code != 0 || !strings.Contains(r.stdout, "OTHER=1\n") || strings.Contains(r.stdout, "dummy-") {
 		t.Errorf("code %d, stdout %q", r.code, r.stdout)
 	}
 }

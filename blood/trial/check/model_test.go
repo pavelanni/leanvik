@@ -131,6 +131,26 @@ func TestModel_PrivateAddress(t *testing.T) {
 	wantDone(t, model(t, nil, "unaudited", fmt.Sprintf("http://%s:%d", privateIP(t), startMock(t)), 5000))
 }
 
+// Without our two settings, Blood's client refuses the request before it connects.
+func TestModel_DefaultSettings(t *testing.T) {
+	t.Parallel()
+	server := newFake(t, 200, answer("DONE"))
+	server.Start()
+	port := server.URL[strings.LastIndex(server.URL, ":")+1:]
+	for url, want := range map[string]string{
+		server.URL: "Insecure", "https://" + privateIP(t) + ":" + port: "PrivateAddress",
+	} {
+		r := model(t, nil, "default-settings", url, 5000)
+		wantError(t, r, 1, "request: ")
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("%s: stderr %q, want %s", url, r.stderr, want)
+		}
+	}
+	if n := len(server.seen()); n != 0 {
+		t.Errorf("the server got %d requests", n)
+	}
+}
+
 func TestModel_HTTPS(t *testing.T) {
 	needsContainer(t)
 	t.Parallel()
@@ -322,18 +342,33 @@ func TestModel_JSON(t *testing.T) {
 	}
 }
 
+// Some servers repeat the key, and JSON can write each character in several ways.
 func TestModel_KeyIsHidden(t *testing.T) {
 	t.Parallel()
-	const key = "dummy-key-123"
-	server := newFake(t, 401, `{"error": "wrong key `+key+`"}`)
-	server.Start()
-	r := model(t, []string{"LLM_API_KEY=" + key}, "unaudited", server.URL, 5000)
-	wantError(t, r, 1, "status: 401 ")
-	requests := server.seen()
-	if len(requests) != 1 || requests[0].header.Get("Authorization") != "Bearer "+key {
-		t.Errorf("requests %v", requests)
-	}
-	if !strings.Contains(r.stderr, "wrong key") || strings.Contains(r.stdout+r.stderr, key) {
-		t.Errorf("stderr %q", r.stderr)
+	for name, c := range map[string]struct{ key, repeated string }{
+		"plain":       {"dummy-key-123", `dummy-key-123`},
+		"code":        {"dummy-key-123", `dummy\u002dkey\u002D123`},
+		"quotes":      {`dummy"key\1/2`, `dummy\"key\\1\/2`},
+		"HTML":        {"dummy<key>&1", `dummy\u003ckey\u003E\u00261`},
+		"start twice": {"dummy-key-123", `dummy-dummy-key-123`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := newFake(t, 401, `{"error": "é wrong key `+c.repeated+` \u00"}`)
+			server.Start()
+			r := model(t, []string{"LLM_API_KEY=" + c.key}, "unaudited", server.URL, 5000)
+			wantError(t, r, 1, "status: 401 ")
+			requests := server.seen()
+			if len(requests) != 1 || requests[0].header.Get("Authorization") != "Bearer "+c.key {
+				t.Errorf("requests %v", requests)
+			}
+			want := `[key] \u00"}`
+			if name == "start twice" {
+				want = "dummy-" + want
+			}
+			if !strings.Contains(r.stderr, "é wrong key "+want) || r.stdout != "" {
+				t.Errorf("stdout %q, stderr %q", r.stdout, r.stderr)
+			}
+		})
 	}
 }

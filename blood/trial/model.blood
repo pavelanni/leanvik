@@ -119,6 +119,57 @@ priv fn describe(error: http.ClientError) -> str {
     }
 }
 
+/// Replaces the key, also where it is escaped as in JSON. Each character can be written in several ways, for example
+/// `/`, `\/` or `\u002f`, so we compare one after the other. A key has only ASCII characters, because it has to be
+/// in a header.
 priv fn hide(text: str, key: str) -> str {
-    if key.is_empty() { text.clone() } else { text.replace(key, "[key]") }
+    if key.is_empty() { return text.clone() }
+    let bytes = std.bytes.of_str(text)
+    let secret = std.bytes.of_str(key)
+    let hidden = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < bytes.len() {
+        if after_key(bytes, at, secret) is .Some(after) {
+            hidden.push_str("[key]")
+            at = after
+        } else {
+            hidden.push_bytes(bytes[at..at + 1])
+            at += 1
+        }
+    }
+    (move hidden).into_str_lossy()
+}
+
+/// The position after the key, if it starts at `start`.
+priv fn after_key(text: [u8], start: u64, key: [u8]) -> Option<u64> {
+    let at = start
+    for c in key {
+        if at < text.len() && text[at] == '\\' && at + 1 < text.len() {
+            if text[at + 1] == 'u' && at + 6 <= text.len() && hex(text[at + 2..at + 6]) == .Some(c.to_u64()) {
+                at += 6
+                continue
+            }
+            if text[at + 1] == c {
+                at += 2
+                continue
+            }
+        }
+        if at >= text.len() || text[at] != c { return .None }
+        at += 1
+    }
+    .Some(at)
+}
+
+priv fn hex(digits: [u8]) -> Option<u64> {
+    let n: u64 = 0
+    for d in digits {
+        let digit = match d {
+            d if d >= '0' && d <= '9' => d - '0'
+            d if d >= 'a' && d <= 'f' => d - 'a' + 10
+            d if d >= 'A' && d <= 'F' => d - 'A' + 10
+            _ => return .None
+        }
+        n = n * 16 + digit.to_u64()
+    }
+    .Some(n)
 }

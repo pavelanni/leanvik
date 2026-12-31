@@ -2,10 +2,12 @@ package check
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -108,6 +110,26 @@ func TestMCP_ServerEnds(t *testing.T) {
 func TestMCP_ServerHangs(t *testing.T) {
 	t.Parallel()
 	eachTransport(t, "hang", wantQuickError)
+}
+
+// The server starts a program in the background, which doesn't end when its input closes.
+func TestMCP_Signals(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		signal syscall.Signal
+		delay  time.Duration
+	}{
+		"while connecting": {syscall.SIGINT, 0},
+		"during the call":  {syscall.SIGTERM, 700 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			script := `sleep 30 & echo $! > pid; exec "$0"`
+			interrupt(t, t.TempDir(), func(ctx context.Context) *exec.Cmd {
+				return command(ctx, []string{token, "TRIAL_TOOL=hang"}, "mcp-stdio", "sh", "-c", script, mcpServer)
+			}, c.delay, c.signal)
+		})
+	}
 }
 
 func wantQuickError(t *testing.T, r result) {

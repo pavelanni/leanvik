@@ -4,6 +4,8 @@ Package {
     version: "0.1.0"
     entry: "trial.main"
     toolchain: "0.0.28"
+    // Only to stop a process group with `kill`, see `stop_group`.
+    ffi: Ffi {}
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "mcp", source: .Blood }

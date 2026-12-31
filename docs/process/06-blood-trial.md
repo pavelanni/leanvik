@@ -25,21 +25,22 @@ The AI agent wrote a plan with five tasks and five suggestions. The person agree
 
 ## Results
 
-Blood 0.0.28, in a container on Linux x86-64. "Yes" means that a test in `blood/trial/check/` ran and passed.
+Blood 0.0.28, in a container on Linux x86-64. "Yes" means that a test in `blood/trial/check/` ran and passed. We
+measured the times, the sizes and the memory by hand.
 
 | # | Question | Answer | Tests |
 | --- | --- | --- | --- |
-| Q1 | Can it reach a model server without TLS at a private address? | Yes, with two settings. The default refuses both | `TestModel_PrivateAddress` |
+| Q1 | Can it reach a model server without TLS at a private address? | Yes, with two settings. The default refuses both | `TestModel_PrivateAddress`, `TestModel_DefaultSettings` |
 | Q2 | Does HTTPS work with a private CA, and are bad certificates refused? | Yes, with both TLS layers | `TestModel_HTTPS`, `TestModel_BadCertificates` |
 | Q3 | Can it tell a failed connection from a request that timed out? | Yes, the error has the phase | `TestModel_ConnectTimeout`, `TestModel_AnswerTimeout` |
 | Q4 | Does JSON survive, with unknown fields and the model's reasoning? | Yes, even a number like `1e400` stays as it is | `TestModel_JSON` |
-| Q5 | Does the whole process group stop? | Yes, in 50 of 50 repeated runs | `TestExec_TimeLimitStopsGroup`, `TestExec_BackgroundEnds` |
+| Q5 | Does the whole process group stop? | Yes. We ran these tests 50 times, without a failure | `TestExec_TimeLimitStopsGroup`, `TestExec_BackgroundEnds` |
 | Q6 | Does memory stay limited while a command prints without end? | Yes | `TestExec_LargeOutput` |
-| Q7 | Can it react to `SIGTERM` while a command runs? | Yes, in less than 0.1 seconds | `TestExec_Sigterm` |
+| Q7 | Can it react to `SIGINT` and `SIGTERM` while a command or an MCP call runs? | Yes. It took less than 0.1 seconds, and the tests allow 1 second | `TestExec_Signals`, `TestMCP_Signals` |
 | Q8 | Can a command start without our secrets in its environment? | Yes. On Linux, it can still read them from `/proc`, as the specification says | `TestExec_NoSecrets` |
 | Q9 | Does an MCP call work over stdio and HTTP? | Yes, over HTTP with a workaround, see below | `TestMCP_Stdio`, `TestMCP_HTTP` |
 
-For Q10, the numbers. The Rust version is the whole agent, so this isn't a fair comparison:
+For Q10, the numbers, measured by hand. The Rust version is the whole agent, so this isn't a fair comparison:
 
 | | Blood trial | Leanvik 0.1.0 in Rust |
 | --- | --- | --- |
@@ -60,6 +61,9 @@ For Q10, the numbers. The Rust version is the whole agent, so this isn't a fair 
 - **Only IPv4, and a new connection for each request,** with the simple HTTP client that we used.
 - **`exec` looks for news every 50 milliseconds** while a command runs. We found no single call that waits for output,
   signals and the end of the program together. Nothing runs between two steps.
+- **`exec` needs an extra permission.** To stop a group and still read its last output, we call `kill` directly. Blood
+  counts this as access to C code, so the package has to ask for it.
+- **A signal while we connect to an MCP server** over stdio is noticed only after that, at most 3 seconds later.
 - **Not tested:** Linux on arm64, MCP over HTTPS, and large messages to an MCP server that stops reading. According to
   its documentation, Blood's client could block there.
 
@@ -68,15 +72,31 @@ For Q10, the numbers. The Rust version is the whole agent, so this isn't a fair 
 - **Blood's MCP client gave up on a server that it could use.** The official Go SDK offers only older versions of the
   protocol over HTTP, unless the server has no sessions. Blood's client knows these versions too, but in its automatic
   mode, it stops with an error. The trial then connects again and asks for an older version. A test against Blood's own
-  server would probably not have shown this.
+  server would probably not have shown this. We [reported it](https://github.com/anomalyco/blood/issues/13982).
 - **A test waited forever.** It expected a message from a helper that had already failed. The AI agent saw it only
   because the whole run hit a time limit.
 - **One test failed once, on the Mac.** The first request to the private address timed out. It never happened again, and
   not on Linux. We don't know why.
 - **A build in the finished image failed** with error 18, because Blood's cache came from an older layer of the image.
   With a new home folder, it works. Blood also needs `git` to download its own packages, and Clang to build.
-- **The first memory numbers were wrong.** Linux had counted the program that started the test. Now we read the peak from
-  `/proc`.
+- **The first memory numbers were wrong.** Linux had counted the program that started the measurement. For the table, we
+  read the peak from `/proc` instead.
+
+## Review
+
+A second AI model reviewed the code before the PR was marked ready. It found six problems, and we fixed all of them:
+
+- **Programs that an MCP server had started survived a `SIGTERM`.** Now a signal stops the whole group, as for commands.
+- **An error could show the key,** if the server repeated it with JSON escapes, such as `\u002d` for `-`. The Rust version
+  handles this already, but the AI agent forgot to bring it over.
+- **`exec` lost output** that a program with its own session wrote just after the end of the shell.
+- **Three gaps in tests and text:** no test for the MCP token in the environment of commands, weak tests for signals, and
+  numbers on this page that no test had proved.
+
+One fix had a dangerous mistake. Blood's `pid()` returns 0 after the end of a program, and `kill` with 0 stops the
+caller's own group. The test run stopped itself and the shell around it. Now the number is read at the start.
+
+After the fixes, we broke the program on purpose in four ways, and the new tests caught all of them.
 
 ## What the person decided
 
@@ -93,3 +113,13 @@ On Linux x86-64, with a copy of `mock_llm.py` from the
 podman build -t leanvik-blood-trial blood/trial
 podman run --rm --init -v ./mock_llm.py:/mock_llm.py:ro,Z leanvik-blood-trial -test.v
 ```
+
+## Time and tokens
+
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| Blood trial, with the plan and the fixes after the review | 48 minutes | 477,292 | 17,834,771 | 111,418 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted as in
+[PR 0](00-setup.md#time-and-tokens), until just before this section was written. The tokens of the second AI model and of
+the model in the test aren't included.
