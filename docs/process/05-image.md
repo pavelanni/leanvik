@@ -40,6 +40,8 @@ The AI agent built a prototype of the image on macOS and on RHEL:
 ## What the person decided
 
 - The image is published on quay.io.
+- Each language gets its own tags and its own image, and the same first two numbers mean the same scope. The
+  first tag was `v0.1.0`, without a language. We replaced it with `rust/v0.1.0` on the same day.
 - It has only a few basic programs, without Python or `git`. The instructions show how to add some.
 - We test with Podman first. OpenShift comes later.
 

@@ -64,6 +64,18 @@ audit logs. If you need a lean runtime for more than a demo, look at Tarvik firs
   can explain all code. We [paused this](docs/rust-design.md#change-of-plan) to have a first version
   sooner. A person still checks the behavior and makes the decisions.
 
+## Versions
+
+Each language has its own tag and its own image. The same first two numbers mean the same scope, checked by the
+same tests:
+
+| Scope | Rust | Blood |
+| --- | --- | --- |
+| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | Planned |
+| 0.2: also MCP servers | Planned | Planned |
+
+The [specification](SPEC.md#versions) has the rules.
+
 ## Try it
 
 You need [Podman](https://podman.io/) 4.3 or later, and a model server with an OpenAI-compatible API. The
@@ -75,8 +87,8 @@ model must support tool calls. You don't need Rust or Go. On a Mac, Podman also 
 ```bash
 git clone https://github.com/pavelanni/leanvik.git
 cd leanvik
-podman pull quay.io/panni/leanvik:0.1.0
-podman tag quay.io/panni/leanvik:0.1.0 leanvik
+podman pull quay.io/panni/leanvik-rust:0.1.0
+podman tag quay.io/panni/leanvik-rust:0.1.0 leanvik
 ```
 
 To build it yourself instead, run `podman build -t leanvik rust`. This takes a few minutes at most.
