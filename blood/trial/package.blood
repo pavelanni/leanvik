@@ -6,6 +6,10 @@ Package {
     toolchain: "0.0.28"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.client", source: .Blood }
+        Dep { name: "mcp.http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "mcp.process", source: .Blood, caps: [.Clock, .Process] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         // Contains C code: AWS-LC, downloaded as a compiled archive with a pinned checksum.
         Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }

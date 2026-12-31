@@ -1,4 +1,5 @@
-// Package check tests the trial program from outside. TRIAL_BIN and MOCK_LLM must have absolute paths.
+// Package check tests the trial program from outside. TRIAL_BIN, MOCK_LLM and MCP_SERVER must have the
+// absolute paths of the program, of mock_llm.py and of the built mcpserver.
 package check
 
 import (
@@ -15,10 +16,12 @@ import (
 	"time"
 )
 
-var trialBin, mockLLM string
+var trialBin, mockLLM, mcpServer string
 
 func TestMain(m *testing.M) {
-	for name, value := range map[string]*string{"TRIAL_BIN": &trialBin, "MOCK_LLM": &mockLLM} {
+	for name, value := range map[string]*string{
+		"TRIAL_BIN": &trialBin, "MOCK_LLM": &mockLLM, "MCP_SERVER": &mcpServer,
+	} {
 		*value = os.Getenv(name)
 		if !filepath.IsAbs(*value) {
 			fmt.Fprintf(os.Stderr, "%s must be an absolute path, got %q\n", name, *value)

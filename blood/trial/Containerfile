@@ -21,9 +21,13 @@ RUN blood pkg fetch
 COPY *.blood ./
 RUN blood check && blood lint && blood build -o /usr/local/bin/trial
 
+COPY check/go.mod check/go.sum check/
+RUN cd check && go mod download
 COPY check/ check/
-RUN cd check && go vet ./... && go test -c -o /usr/local/bin/trial-check .
+RUN cd check && go vet ./... && go test -c -o /usr/local/bin/trial-check . \
+    && go build -o /usr/local/bin/mcpserver ./mcpserver
 
-ENV TRIAL_CONTAINER=1 TRIAL_BIN=/usr/local/bin/trial MOCK_LLM=/mock_llm.py
+ENV TRIAL_CONTAINER=1 TRIAL_BIN=/usr/local/bin/trial MOCK_LLM=/mock_llm.py \
+    MCP_SERVER=/usr/local/bin/mcpserver
 WORKDIR /tmp
 ENTRYPOINT ["/usr/local/bin/trial-check"]

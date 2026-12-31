@@ -1,0 +1,141 @@
+namespace trial
+
+const LIMIT: std.time.Duration = std.time.seconds(3)
+
+/// The tool to call: `add`, or the one in `TRIAL_TOOL`.
+priv fn tool_name() -> str needs { std.sys.Env } { std.sys.Env.var("TRIAL_TOOL") ?? "add" }
+
+priv fn arguments(tool: str) -> mcp.JsonObject fails { mcp.Error } {
+    mcp.JsonObject.parse(if tool == "add" { r#"{"a":2,"b":3}"# } else { "{}" })?
+}
+
+/// Lists the tools of a server that is a program, and calls one.
+pub fn mcp_stdio(server: std.sys.Command) -> u8
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let tool = tool_name()
+    try {
+        let config = mcp.process.Config { startup_timeout: LIMIT, close_grace: std.time.seconds(1) }
+        let (child, client) = mcp.process.connect(server, mcp.client.Client.Config.new("leanvik-trial", "0.1.0"), config)?
+        defer mcp.process.Child.abort(move child)
+        print_protocol(client.protocol_version())?
+        let _ = client.list_tools_page()?
+        if wait_for_answer(mut child, mut client)? is .Tools(page) { print_tools(page.tools)? }
+        let _ = client.call_tool(tool, .Some(arguments(tool)?))?
+        match wait_for_answer(mut child, mut client)? {
+            .CallTool(outcome) => print_outcome(outcome)?
+            _ => unexpected()
+        }
+    } catch {
+        mcp.client.Error { message, .. } => report(server.program, message)
+        mcp.Error { message, .. } => report(server.program, message)
+        _ => ?
+    }
+}
+
+/// Waits for the answer to the only open call.
+priv fn wait_for_answer(mut child: mcp.process.Child, mut client: mcp.client.Client) -> mcp.client.Response
+    needs { std.sys.Process, std.sys.Clock }
+    fails { mcp.client.Error }
+{
+    let deadline = std.sys.Clock.now() + 3 * SECOND_NS
+    while std.sys.Clock.now() < deadline {
+        match child.next(mut client, .Some(std.time.millis(100)))? {
+            .Event(event) => match event {
+                .Response { response, .. } => return response
+                .Failed { error, .. } => fail error
+                _ => ()
+            }
+            .Timeout => ()
+            .Closed(_) => fail transport("the server ended")
+        }
+    }
+    fail transport("no answer after 3 seconds")
+}
+
+priv fn transport(message: str) -> mcp.client.Error {
+    mcp.client.Error { kind: .Transport, execution: .MayHaveRun, message: message.clone() }
+}
+
+/// Lists the tools of a server with Streamable HTTP, and calls one.
+pub fn mcp_http(url: str, token: Option<str>) -> u8
+    needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let tool = tool_name()
+    try {
+        let client = connect_http(url, token)?
+        print_protocol(client.protocol_version())?
+        print_tools(client.list_tools()?)?
+        let outcome = client.call_tool(tool, .Some(arguments(tool)?))?
+        client.close()
+        print_outcome(outcome)?
+    } catch {
+        mcp.http.Client.Error { inner, .. } => report(url, inner.message)
+        mcp.Error { message, .. } => report(url, message)
+        _ => ?
+    }
+}
+
+/// Blood's client asks for the newest protocol first. If a server answers that it has only older ones, the client
+/// gives up, although it knows them too. So we connect again and ask for an older one.
+priv fn connect_http(url: str, token: Option<str>) -> mcp.http.Client
+    needs { http.Client, std.sys.Clock }
+    fails { mcp.http.Client.Error }
+{
+    try { mcp.http.Client.connect(http_config(url, token, .Auto))? } catch {
+        e => {
+            if e.inner.kind is .VersionMismatch { .. } {
+                mcp.http.Client.connect(http_config(url, token, .Legacy))?
+            } else {
+                fail e
+            }
+        }
+    }
+}
+
+priv fn http_config(url: str, token: Option<str>, mode: mcp.client.ProtocolMode) -> mcp.http.Client.Config {
+    mcp.http.Client.Config {
+        endpoint: url.clone(),
+        client: mcp.client.Client.Config {
+            client: mcp.client.Client.Config.new("leanvik-trial", "0.1.0").client,
+            mode,
+        },
+        bearer: token.clone(),
+        retry: mcp.client.RetryPolicy.disabled(),
+        startup_timeout: .Some(LIMIT),
+        call_timeout: mcp.client.CallTimeout { idle: .Some(LIMIT), total: .Some(LIMIT) },
+    }
+}
+
+priv fn print_protocol(version: Option<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("protocol ${version ?? "unknown"}\n")?
+}
+
+priv fn print_tools(tools: Vec<mcp.client.Tool>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for tool in tools { std.sys.Stdio.write_out("tool ${tool.name}\n")? }
+}
+
+priv fn print_outcome(outcome: mcp.client.CallOutcome) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if outcome is .Complete(result) {
+        let text = ""
+        for part in result.content {
+            if part is .Text(more) { text.push(more) }
+        }
+        if result.is_error {
+            std.sys.Stdio.eprintln("error: tool: $text")
+            return FAILED
+        }
+        std.sys.Stdio.write_out("result $text\n")?
+        return 0
+    }
+    unexpected()
+}
+
+priv fn unexpected() -> u8 needs { std.sys.Stdio } { report("server", "unexpected answer") }
+
+priv fn report(where_from: str, message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: $where_from: $message")
+    FAILED
+}
