@@ -1,0 +1,123 @@
+namespace trial
+
+pub const MAX_STEPS: u64 = 10
+const KEY_NAME: str = "LLM_API_KEY"
+const TASK: str = "Read /data/contracts/a.txt and write /data/out/a.json"
+const TOOLS: str = r#"[
+{"type":"function","function":{"name":"read_file","description":"Read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},
+{"type":"function","function":{"name":"write_file","description":"Write a file","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
+]"#
+
+/// Without these two settings, the client refuses `http://` and private addresses. A model server in a private
+/// network needs both.
+pub fn private_network() -> http.ClientFetchConfig {
+    http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+}
+
+/// A failed request, or an answer that isn't what the API promises. The text starts with the kind.
+@derive(Show)
+pub struct Problem { pub text: str }
+
+/// Sends the task, answers each tool call with a fixed text, and prints every answer, until a text comes.
+pub fn model.run(url: str, timeout_ms: u64) -> u8
+    needs { http.Client, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let key = std.sys.Env.var(KEY_NAME) ?? ""
+    let name = std.sys.Env.var("TRIAL_MODEL") ?? "mock"
+    let messages = "{\"role\":\"user\",\"content\":${std.json.encode(TASK)}}"
+    for _ in 0..MAX_STEPS {
+        let body = "{\"model\":${std.json.encode(name)},\"messages\":[$messages],\"tools\":$TOOLS}"
+        let message = try { first_message(ask(url, key, body, timeout_ms)?)? } catch {
+            Problem { text } => { std.sys.Stdio.eprintln("error: ${hide(text, key)}"); return FAILED }
+        }
+        // The message goes back as it came, with the reasoning and all fields that we don't know.
+        messages.push(",")
+        messages.push(message.encode())
+        let calls = message.get_view("tool_calls")
+        let count = if calls is .Some(list) { list.len() } else { 0 }
+        if count == 0 {
+            let text = text_at(message, "content")
+            std.sys.Stdio.write_out("text $text\n")?
+            return 0
+        }
+        if calls is .Some(list) {
+            for i in 0..count {
+                if list.at_view(i) is .Some(call) {
+                    let id = text_at(call, "id")
+                    if call.get_view("function") is .Some(function) {
+                        std.sys.Stdio.write_out("call ${text_at(function, "name")} ${text_at(function, "arguments")}\n")?
+                    }
+                    messages.push(",{\"role\":\"tool\",\"tool_call_id\":${std.json.encode(id)},\"content\":\"ok\"}")
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("error: stopped after $MAX_STEPS steps")
+    FAILED
+}
+
+priv fn ask(url: str, key: str, body: str, timeout_ms: u64) -> http.ClientResponse
+    needs { http.Client }
+    fails { Problem }
+{
+    let request = http.ClientRequest.post(url).with_json_body(body).with_timeout(http.ClientTimeout {
+        connect_ms: std.num.min(timeout_ms, 10_000),
+        headers_ms: timeout_ms,
+        total_ms: timeout_ms,
+        idle_ms: 0,
+    })
+    if !key.is_empty() {
+        request = (move request).with_bearer(key) catch {
+            _ => fail Problem { text: "key: it can't be in a header" }
+        }
+    }
+    try { http.Client.execute(request)?.filter_status_ok()? } catch {
+        e => fail Problem { text: describe(e) }
+    }
+}
+
+priv fn first_message(response: http.ClientResponse) -> std.json.Value fails { Problem } {
+    let answer = std.json.Value.parse_bytes(response.body) catch {
+        std.json.Bad { .. } => fail Problem { text: "answer: not JSON" }
+    }
+    if answer.get_view("choices") is .Some(choices) {
+        if choices.at_view(0) is .Some(choice) {
+            if choice.get_view("message") is .Some(message) {
+                if message.is_object() { return message.to_owned() }
+            }
+        }
+    }
+    fail Problem { text: "answer: no message" }
+}
+
+priv fn text_at(value: std.json.Value, key: str) -> str {
+    if value.get_view(key) is .Some(found) { found.as_str() ?? "" } else { "" }
+}
+
+/// What went wrong, starting with a kind that decides if a new attempt makes sense (R1).
+priv fn describe(error: http.ClientError) -> str {
+    match error {
+        .Response { status, body, .. } => {
+            let text = std.bytes.Bytes.new()
+            text.push_bytes(body)
+            "status: $status ${(move text).into_str_lossy()}"
+        }
+        .Request { kind, .. } => {
+            let name = match kind {
+                .Timeout(phase) => if phase is .Connect { "connect-timeout" } else { "request-timeout" }
+                .Connect(_) => "connect"
+                .Dns { .. } => "connect"
+                .Tls { .. } => "tls"
+                .Transport(_) => "broken"
+                .BodyRead(_) => "broken"
+                _ => "request"
+            }
+            "$name: $kind"
+        }
+    }
+}
+
+priv fn hide(text: str, key: str) -> str {
+    if key.is_empty() { text.clone() } else { text.replace(key, "[key]") }
+}

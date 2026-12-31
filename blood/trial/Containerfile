@@ -24,6 +24,6 @@ RUN blood check && blood lint && blood build -o /usr/local/bin/trial
 COPY check/ check/
 RUN cd check && go vet ./... && go test -c -o /usr/local/bin/trial-check .
 
-ENV TRIAL_BIN=/usr/local/bin/trial MOCK_LLM=/mock_llm.py
+ENV TRIAL_CONTAINER=1 TRIAL_BIN=/usr/local/bin/trial MOCK_LLM=/mock_llm.py
 WORKDIR /tmp
 ENTRYPOINT ["/usr/local/bin/trial-check"]

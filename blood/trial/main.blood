@@ -4,12 +4,23 @@ namespace trial
 pub const FAILED: u8 = 1
 pub const WRONG_USAGE: u8 = 2
 
-pub fn main() -> u8 {
+pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let command = args.get_cloned(0) ?? ""
         match command {
-            "model" if args.len() == 4 => not_implemented()
+            "model" if args.len() == 4 => {
+                let .Some(timeout_ms) = number(args[3]) else { return usage() }
+                match args[1] {
+                    "unaudited" => provide { http.DnsLookup, tls.Unaudited, http.ClientFetch(private_network()) } {
+                        model.run(args[2], timeout_ms)?
+                    }
+                    "awslc" => provide { http.DnsLookup, tls.awslc.Sys, tls.awslc.Live, http.ClientFetch(private_network()) } {
+                        model.run(args[2], timeout_ms)?
+                    }
+                    _ => usage()
+                }
+            }
             "exec" if args.len() == 4 => {
                 let .Some(_) = number(args[1]) else { return usage() }
                 let .Some(_) = number(args[2]) else { return usage() }
