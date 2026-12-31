@@ -1,0 +1,145 @@
+namespace trial
+
+/// Commands and MCP servers don't get these variables (R13).
+priv fn is_secret(name: str) -> bool { name == "LLM_API_KEY" || name == "TRIAL_TOKEN" }
+/// How long one read waits before we look for signals, the end of the shell and the time limit again.
+const SLICE_NS: u64 = 50_000_000
+const SECOND_NS: u64 = 1_000_000_000
+
+@derive(Copy)
+pub enum Ending {
+    Exited { code: u64 }
+    TimedOut
+    Stopped { signal: std.sys.Signal }
+}
+
+/// The first bytes of an output, and whether there were more.
+pub struct Kept {
+    pub bytes: std.bytes.Bytes
+    pub max: u64
+    pub more: bool = false
+}
+
+pub fn Kept.add(mut k: Kept, chunk: [u8]) {
+    let room = std.num.min(k.max - k.bytes.len(), chunk.len())
+    k.bytes.push_bytes(chunk[0..room])
+    if room < chunk.len() { k.more = true }
+}
+
+/// The text with its markers. It is cut before a character, never inside one.
+pub fn Kept.into_text(move k: Kept, marker: str) -> str {
+    let more = k.more
+    let bytes = k.bytes
+    if more { bytes.truncate(std.bytes.utf8_safe_prefix_len(bytes, bytes.len())) }
+    let text = (move bytes).into_str_lossy()
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+    if more { text.push("[truncated]\n") }
+    text.push("$marker\n")
+    text
+}
+
+/// Our environment without the secrets, except `allowed`.
+pub fn clean_environment(allowed: str) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for entry in std.sys.Env.vars() {
+        if entry.0 == allowed || !is_secret(entry.0) { env.push("${entry.0}=${entry.1}") }
+    }
+    env
+}
+
+/// Runs `sh -c command` in its own group. Keeps the first `max_bytes` of the output and throws away the rest.
+pub fn exec.run(command: str, seconds: u64, max_bytes: u64) -> u8
+    needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Env, std.sys.Signals, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let shell = std.sys.command("sh")
+    shell.args = ["-c", command.clone()]
+    shell.env = .Some(clean_environment(""))
+    let kept = Kept { bytes: std.bytes.Bytes.new(), max: max_bytes }
+    let marker = match run_group(shell, seconds, mut kept)? {
+        .Exited(code) => "[exit code: $code]"
+        .TimedOut => "[timed out after $seconds seconds]"
+        .Stopped(signal) => {
+            return stopped_by(signal)
+        }
+    }
+    std.sys.Stdio.write_out((move kept).into_text(marker))?
+    0
+}
+
+pub fn stopped_by(signal: std.sys.Signal) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: stopped by ${if signal is .Int { "SIGINT" } else { "SIGTERM" }}")
+    FAILED
+}
+
+/// Starts a program in its own process group and reads its output until it ends. In every case, also after an
+/// error, the whole group is stopped before this returns (R12).
+priv fn run_group(command: std.sys.Command, seconds: u64, mut kept: Kept) -> Ending
+    needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Signals }
+    fails { std.sys.IoError }
+{
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true,
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let shell = child.pid()
+
+    // A limit of a century is no limit, and larger numbers would overflow.
+    let deadline = std.sys.Clock.now() + std.num.min(seconds, 3_000_000_000) * SECOND_NS
+    let chunk = std.bytes.Bytes.new()
+    let open = true
+    while true {
+        if std.sys.Signals.try_recv(signals)? is .Some(signal) { return .Stopped(signal) }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .TimedOut }
+        let slice = std.num.min(deadline - now, SLICE_NS)
+        if open {
+            open = read_chunk(mut child, mut chunk, mut kept, slice)? != 0
+        } else {
+            let _ = child.wait_within(slice)?
+        }
+        if child.try_wait()? is .Some(exit) {
+            // Usually, the output ends now. A program that left the group may still write: it gets one more second.
+            stop_group(shell)
+            let end = std.sys.Clock.now() + SECOND_NS
+            while open && std.sys.Clock.now() < end {
+                if std.sys.Signals.try_recv(signals)? is .Some(signal) { return .Stopped(signal) }
+                open = read_chunk(mut child, mut chunk, mut kept, SLICE_NS)? != 0
+            }
+            if std.sys.Signals.try_recv(signals)? is .Some(signal) { return .Stopped(signal) }
+            return .Exited(exit_code(exit))
+        }
+    }
+    .TimedOut
+}
+
+/// Stops what the shell left in its group. `IoChild.abort` does it too, but then we can't read the output anymore.
+/// Take the number before the shell ends: `IoChild.pid` is 0 after it, and `kill` would stop our own group.
+priv fn stop_group(shell: u32) needs { std.sys.ProcSys } {
+    if shell <= 1 { return }
+    let _ = std.sys.ProcSys.kill(0 - shell.to_i32(), std.sys.SIGKILL)
+}
+
+/// Reads one chunk: its size, 0 at the end of the output, -1 if there was nothing to read in time.
+priv fn read_chunk(mut child: std.sys.IoChild, mut chunk: std.bytes.Bytes, mut kept: Kept, wait_ns: u64) -> i64
+    fails { std.sys.IoError }
+{
+    chunk.clear()
+    let size = child.read_stdout_within(mut chunk, wait_ns) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return -1
+        _ => ?
+    }
+    kept.add(chunk.view_of())
+    size.to_i64()
+}
+
+/// As shells show it: 128 plus the number of the signal.
+priv fn exit_code(exit: std.sys.Exit) -> u64 {
+    match exit {
+        .Code(code) => code.to_u64()
+        .Signal(number) => 128 + number.to_u64()
+        .Unknown => 255
+    }
+}

@@ -85,6 +85,8 @@ The first plan had 12 smaller PRs. Its version is in the history of this file.
 2. **The same scope as the first version in Rust,** checked by the same Go tests.
 3. **MCP over stdio and HTTP,** with the tests from PR 6.
 
+The trial is done, and the answer is yes: see [its results](process/06-blood-trial.md).
+
 Blood changes daily, so we pin one release, v0.0.28 or later, and update it only on purpose. The trial
 also has to answer whether its HTTP client can reach a model server without TLS in a private network.
 For MCP over HTTP, its default settings allow only HTTPS to public addresses and HTTP to `127.0.0.1`.
