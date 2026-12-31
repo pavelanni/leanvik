@@ -1,8 +1,11 @@
 package tests
 
 import (
+	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -189,6 +192,34 @@ func TestR01_NoRetryAfterSending(t *testing.T) {
 	m := newMockModel(t, reply{delay: 5 * time.Second})
 	got := runWithConfig(t, m.config("")+"timeout_seconds = 1\n")
 	wantTaskError(t, got, "timed out")
+	wantWarnings(t, got, 0)
+}
+
+// The status is there, but the text of the error never ends. The request was sent and then timed out, so the
+// status doesn't matter: another attempt could take just as long.
+func TestR01_NoRetryIfBodyHangs(t *testing.T) {
+	t.Parallel()
+	for name, status := range map[string]int{"429": 429, "503": 503} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMockModel(t, reply{status: status, body: "{", hang: 5 * time.Second})
+			got := runWithConfig(t, m.config("")+"timeout_seconds = 1\n")
+			wantTaskError(t, got, name, "timed out")
+			wantWarnings(t, got, 0)
+		})
+	}
+}
+
+// The same certificate would be refused again.
+func TestR01_RefusedCertificate(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.Config.ErrorLog = log.New(io.Discard, "", 0) // The server also complains about the refused connection.
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	got := runWithConfig(t, strings.Replace(minimalConfig, "http://localhost:8000", server.URL, 1))
+	wantTaskError(t, got, "model server", "certificate")
 	wantWarnings(t, got, 0)
 }
 

@@ -108,7 +108,7 @@ impl Agent {
             if !cut_off {
                 return Ok(text);
             }
-            let request = if part.ends_with(char::is_whitespace) {
+            let request = if part.ends_with([' ', '\n']) {
                 CONTINUE
             } else {
                 CONTINUE_NEXT_CHARACTER
