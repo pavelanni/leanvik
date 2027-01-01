@@ -81,6 +81,7 @@ same commit then passed on Linux, in CI, and again on the Mac, and only after th
 
 - To fix the bug in Rust first, in a PR of its own, and to merge it when its checks and reviews are clean.
 - To fix the findings of the review, mark the PR ready and wait for CodeRabbit, without asking in between.
+- To merge without a review by CodeRabbit, because it had reached its limit. So only one AI model reviewed this PR.
 
 ## Time and tokens
 
