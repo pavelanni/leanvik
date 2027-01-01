@@ -127,6 +127,7 @@ Without the second finding, this page would have said that the work in Blood did
   passes it.
 - To have two local reviews, with different models, and no review by CodeRabbit.
 - To merge when all findings are fixed, without asking again.
+- To publish the image on quay.io and to create the tag `blood/v0.1.0`, after the merge.
 
 ## Time and tokens
 

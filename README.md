@@ -71,7 +71,7 @@ same tests:
 
 | Scope | Rust | Blood |
 | --- | --- | --- |
-| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | Finished, [build it yourself](#the-blood-version) |
+| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | `blood/v0.1.0`, [`quay.io/panni/leanvik-blood:0.1.0`](#the-blood-version) |
 | 0.2: also MCP servers | Planned | Planned |
 
 The [specification](SPEC.md#versions) has the rules.
@@ -142,13 +142,13 @@ differences.
 > **Use no real secrets with the Blood version.** Nobody has audited its TLS. If your model server needs a key, create
 > one only for the test, and revoke it afterwards.
 
-There is no published image yet. Build it, and use it in place of `leanvik` in the steps above:
+The image is for x86-64 and ARM too. It accepts only model servers with TLS 1.3, or with plain HTTP. Pull it, or build
+it with `podman build -t leanvik-blood blood`. Then use `leanvik-blood` in place of `leanvik` in the steps above:
 
 ```bash
-podman build -t leanvik-blood blood
+podman pull quay.io/panni/leanvik-blood:0.1.0
+podman tag quay.io/panni/leanvik-blood:0.1.0 leanvik-blood
 ```
-
-It accepts only model servers with TLS 1.3, or with plain HTTP.
 
 ## Build and test the code
 
