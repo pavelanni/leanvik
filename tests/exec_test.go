@@ -79,6 +79,8 @@ func TestR07_ExecReturnsOutputAndExitCode(t *testing.T) {
 		{"no output", "true", "[exit code: 0]"},
 		{"no line break at the end", "printf abc", "abc\n[exit code: 0]"},
 		{"ended by a signal", "kill -9 $$", "[exit code: 137]"},
+		// The agent blocks this signal or handles it itself. A command must not inherit that.
+		{"ended by SIGTERM", "kill -TERM $$; echo alive", "[exit code: 143]"},
 		{"not UTF-8", `printf 'a\377b'`, "a\uFFFDb\n[exit code: 0]"},
 		{"empty stdin", "cat; echo end", "end\n[exit code: 0]"},
 		{"output closed early", "exec >&- 2>&-; sleep 1; exit 4", "[exit code: 4]"},
@@ -166,17 +168,27 @@ func TestR09_ExecCutsLargeOutput(t *testing.T) {
 // agent, and a program in the background continues it after the shell has ended. One call can still work by
 // chance, so there are 15.
 func TestR07_ExecKeepsLastOutput(t *testing.T) {
-	const command = "(sleep 0.2; kill -CONT $PPID) >/dev/null 2>&1 & kill -STOP $PPID; echo hi"
-	var calls []toolCall
-	for i := range 15 {
-		calls = append(calls, toolCall{strconv.Itoa(i), "exec", args(map[string]any{"command": command})})
-	}
-	m := newMockModel(t, toolReply(calls...), textReply("done"))
-	wantAnswer(t, runWithConfig(t, workspaceConfig(m, t.TempDir(), "exec")), "done\n")
-	for _, got := range toolResults(t, m.request(t, 1)) {
-		if want := "hi\n[exit code: 0]"; got.text != want {
-			t.Errorf("result %s = %q, want %q", got.id, got.text, want)
-		}
+	const pause = "(sleep 0.2; kill -CONT $PPID) >/dev/null 2>&1 & kill -STOP $PPID; "
+	for name, tt := range map[string]struct{ command, want string }{
+		"one line": {"echo hi", "hi\n"},
+		// Still fits into the pipe, but the agent may need several reads for it.
+		"many lines": {"yes | head -n 30000", strings.Repeat("y\n", 30000)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls []toolCall
+			for i := range 15 {
+				calls = append(calls, toolCall{strconv.Itoa(i), "exec", args(map[string]any{"command": pause + tt.command})})
+			}
+			m := newMockModel(t, toolReply(calls...), textReply("done"))
+			config := "max_result_bytes = 100000\n" + workspaceConfig(m, t.TempDir(), "exec")
+			wantAnswer(t, runWithConfig(t, config), "done\n")
+			for _, got := range toolResults(t, m.request(t, 1)) {
+				if want := tt.want + "[exit code: 0]"; got.text != want {
+					t.Errorf("result %s has %d bytes and ends with %q, want %d bytes",
+						got.id, len(got.text), got.text[max(0, len(got.text)-40):], len(want))
+				}
+			}
+		})
 	}
 }
 

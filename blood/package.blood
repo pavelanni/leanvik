@@ -5,6 +5,8 @@ Package {
     entry: "leanvik.main"
     // Changed only on purpose, see docs/blood-design.md. Containerfile has the same version.
     toolchain: "0.0.29"
+    // Only to stop a process group with `kill`, see `stop_group` in exec.blood.
+    ffi: Ffi {}
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }

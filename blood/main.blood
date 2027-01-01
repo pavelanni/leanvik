@@ -17,7 +17,7 @@ priv struct Args {
 priv struct Prepared { settings: config.Config, offered: tools.Tools, key: Option<str>, task: str }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let prepared = prepare() catch {
             Problem { text } => {
                 output.error(text)
@@ -44,7 +44,7 @@ priv fn cannot_watch(kind: std.sys.IoKind) -> u8 needs { std.sys.Stdio } {
 
 /// Works on the task in a task of its own, and prints how it ended.
 priv fn run(prepared: Prepared, signals: std.sys.SignalWatcher) -> u8
-    needs { http.Client, std.sys.Host, std.tasks.Tasks }
+    needs { http.Client, std.sys.Host, std.sys.ProcSys, std.tasks.Tasks }
 {
     let started = std.sys.Clock.now()
     let progress = agent.no_progress()

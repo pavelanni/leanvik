@@ -1,6 +1,6 @@
 # Design of the Blood version
 
-Status: approach approved on 2026-12-31. The first two of the five [steps](#steps) are built.
+Status: approach approved on 2026-12-31. The first three of the five [steps](#steps) are built.
 
 [SPEC.md](../SPEC.md) says what the agent does, and the [design of the Rust version](rust-design.md) has the
 decisions that apply to all languages. This document has only what is different in Blood. The
@@ -155,5 +155,8 @@ assigns commands to a PR by time, and it can't see errors that went to a log fil
 - **TLS 1.3 only.** The Rust version also accepts servers with TLS 1.2.
 - **Links to names that aren't UTF-8:** the file tools refuse them, also if the target is inside the workspace. In Rust,
   they work.
+- **Variables that aren't UTF-8:** commands don't get them. In Rust, they do.
+- **Ignored signals:** if the agent starts with SIGINT ignored, as a background job of a script does, its commands
+  ignore it too. In Rust, they don't. The agent itself stops in both.
 - **Proxy settings** such as `HTTPS_PROXY` work in Rust. We haven't checked them in Blood.
 - **Aliases in YAML:** Blood's parser accepts them even with a limit of 0, so our code has to look for them itself (R21).
