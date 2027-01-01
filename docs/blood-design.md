@@ -1,6 +1,6 @@
 # Design of the Blood version
 
-Status: approach approved on 2026-12-31. The first four of the five [steps](#steps) are built.
+Status: approach approved on 2026-12-31. All five [steps](#steps) are built.
 
 [SPEC.md](../SPEC.md) says what the agent does, and the [design of the Rust version](rust-design.md) has the
 decisions that apply to all languages. This document has only what is different in Blood. The
@@ -83,7 +83,7 @@ Blood wants one namespace per folder.
 ```text
 blood/
   package.blood, package.lock   pinned release, packages, and what each one may access
-  Containerfile                 build and tests, and from PR 5 the final image
+  Containerfile                 build, tests and the final image
   main.blood                    command line, exit codes
   wait.blood                    signals, and everything that waits
   config.blood                  settings
