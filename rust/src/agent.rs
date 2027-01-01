@@ -73,6 +73,9 @@ impl Agent {
         let mut text = String::new();
 
         while self.steps < self.config.max_steps {
+            // The file tools block our only thread. This lets the HTTP client notice if the server closed the
+            // connection meanwhile. Otherwise, it would use that connection, and the request would fail.
+            tokio::task::yield_now().await;
             let answer = self.model.ask(&messages, &definitions).await?;
             self.steps += 1;
             self.usage.prompt_tokens += answer.usage.prompt_tokens;

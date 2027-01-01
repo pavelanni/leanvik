@@ -21,6 +21,7 @@ type reply struct {
 	header map[string]string
 	delay  time.Duration // Ends early if the client is gone.
 	drop   bool          // Closes the connection without an answer.
+	close  bool          // Closes the connection after the answer, without telling the agent.
 	hang   time.Duration // Waits after the body before it ends the answer. Ends early if the client is gone.
 }
 
@@ -91,6 +92,10 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 	if next.drop {
 		panic(http.ErrAbortHandler)
 	}
+	if next.close {
+		sendAndClose(t, w, next.body)
+		return
+	}
 	for name, value := range next.header {
 		w.Header().Set(name, value)
 	}
@@ -104,6 +109,24 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 		case <-time.After(next.hang):
 		case <-r.Context().Done():
 		}
+	}
+}
+
+// sendAndClose sends a complete answer and then closes the connection. The server of net/http would announce this
+// with "Connection: close".
+func sendAndClose(t *testing.T, w http.ResponseWriter, body string) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		t.Errorf("taking over the connection: %v", err)
+		return
+	}
+	defer func() {
+		// So that the agent has the answer and is already busy with the tool.
+		time.Sleep(5 * time.Millisecond)
+		_ = conn.Close()
+	}()
+	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+		t.Errorf("sending the answer: %v", err)
 	}
 }
 
