@@ -89,7 +89,8 @@ priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec
         idle_ms: 0,
     })
     if client.key is .Some(key) {
-        request = (move request).with_bearer(key) catch {
+        // Not with_bearer, because it refuses a key with a space.
+        request = (move request).with_header("Authorization", "Bearer $key") catch {
             _ => fail Problem { text: "LLM_API_KEY has a character that can't be in a header" }
         }
     }
@@ -117,17 +118,18 @@ priv fn model.parse(body: [u8], messages: u64) -> model.Answer fails { Problem }
     if json.get_view("error") is .Some(error) {
         if !error.is_null() { fail Problem { text: model.error_text(body) } }
     }
-    let .Some(choices) = json.get_view("choices") else { fail wrong_format(json, "no choices") }
-    if !choices.is_array() { fail wrong_format(json, "choices isn't a list") }
-    let .Some(choice) = choices.at_view(0) else { fail wrong_format(json, "no choices") }
-    let .Some(message) = choice.get_view("message") else { fail wrong_format(json, "no message") }
-    if !message.is_object() { fail wrong_format(json, "message isn't an object") }
+    if !json.is_object() { fail wrong_format("it", json, "an object") }
+    let .Some(choices) = json.get_view("choices") else { fail missing("choices") }
+    if !choices.is_array() { fail wrong_format("choices", choices, "a list") }
+    let .Some(choice) = choices.at_view(0) else { fail missing("choices") }
+    let .Some(message) = choice.get_view("message") else { fail missing("message") }
+    if !message.is_object() { fail wrong_format("message", message, "an object") }
 
     let content: Option<str> = .None
     if message.get_view("content") is .Some(value) {
         if !value.is_null() {
             content = value.as_str()
-            if content.is_none() { fail wrong_format(json, "content isn't a string") }
+            if content.is_none() { fail wrong_format("content", value, "a string") }
         }
     }
     let reasoning = ""
@@ -139,7 +141,7 @@ priv fn model.parse(body: [u8], messages: u64) -> model.Answer fails { Problem }
     let calls: Vec<model.ToolCall> = []
     // Some servers send null instead of leaving it out.
     if message.get_view("tool_calls") is .Some(list) {
-        if !list.is_null() && !list.is_array() { fail wrong_format(json, "tool_calls isn't a list") }
+        if !list.is_null() && !list.is_array() { fail wrong_format("tool_calls", list, "a list") }
         if list.is_array() {
             for i in 0..list.len() {
                 // The number of messages grows with each step, so the ID is unique in the task.
@@ -162,11 +164,22 @@ priv fn model.parse(body: [u8], messages: u64) -> model.Answer fails { Problem }
     }
 }
 
-/// Shows what the server sent, because otherwise nobody could find out what is wrong. `clean` hides the key in it
-/// and cuts it.
-priv fn wrong_format(json: std.json.Value, problem: str) -> Problem {
-    Problem { text: "the answer has the wrong format: $problem. It starts with: ${json.encode()}" }
+/// Shows a wrong value only if it is a text, such as an error. Never more of the answer, because a server could return the
+/// key in parts, and `hide` wouldn't find it then.
+priv fn wrong_format(name: str, value: std.json.Value, want: str) -> Problem {
+    let found = match value.kind() {
+        .Object => "an object"
+        .Array => "a list"
+        .Str => value.encode()
+        .Number => "a number"
+        .Bool => "true or false"
+        .Null => "null"
+    }
+    Problem { text: "the answer has the wrong format: $name must be $want, not $found" }
 }
+
+/// For a part that is missing.
+priv fn missing(name: str) -> Problem { Problem { text: "the answer has the wrong format: it has no $name" } }
 
 /// Fills in what the server left out, so that the model gets an error for its call and the task goes on. `new_id` is for
 /// a call without an ID.
@@ -222,7 +235,13 @@ priv fn model.describe_kind(kind: http.RequestError) -> str {
         .Timeout { phase } => if phase is .Connect { "timed out while connecting" } else { "timed out" }
         .Connect { detail } => "connection failed: $detail"
         .Dns { detail, .. } => "connection failed: name lookup: $detail"
-        .Tls { detail, .. } => "connection failed: TLS: $detail"
+        .Tls { kind: reason, detail } => {
+            let bad = match reason {
+                .BadCert | .UnknownCa | .HostnameMismatch | .Expired => true
+                _ => false
+            }
+            if bad { "refused the server's certificate: $detail" } else { "connection failed: TLS: $detail" }
+        }
         .Transport { detail } => "connection broken: $detail"
         .BodyRead { detail } => "connection broken: $detail"
         _ => "the request failed"

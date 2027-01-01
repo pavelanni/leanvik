@@ -47,8 +47,8 @@ Both reviews of the trial found a place that waited without looking for signals.
 1. The main thread reads the settings, the key and the environment, because a task in Blood can't read them.
 2. It starts to watch for signals, and only then starts the task. On Linux, the order matters.
 3. It sleeps until a signal comes or the task ends. After a signal, it cancels the task.
-4. If the task doesn't end within one second, for example because nobody reads the answer, the main thread ends the
-   program.
+4. If the task doesn't end within one second, for example because nobody reads the answer, the main thread prints the
+   last lines, if it can, and ends the program.
 
 **One file, `wait.blood`, has all functions that wait.** Each one can be cancelled. `make lint` fails if another file
 calls one of Blood's own waiting functions. This rule has a reason: `std.time.sleep` ignores a cancelled task, and only
@@ -153,5 +153,7 @@ assigns commands to a PR by time, and it can't see errors that went to a log fil
 ## Known differences
 
 - **TLS 1.3 only.** The Rust version also accepts servers with TLS 1.2.
+- **Links to names that aren't UTF-8:** the file tools refuse them, also if the target is inside the workspace. In Rust,
+  they work.
 - **Proxy settings** such as `HTTPS_PROXY` work in Rust. We haven't checked them in Blood.
 - **Aliases in YAML:** Blood's parser accepts them even with a limit of 0, so our code has to look for them itself (R21).

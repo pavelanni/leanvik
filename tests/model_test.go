@@ -91,15 +91,19 @@ func runWithKey(t *testing.T, config, key string) result {
 }
 
 func TestModel_APIKey(t *testing.T) {
-	m := newMockModel(t, textReply("42"), textReply("42"))
+	m := newMockModel(t, textReply("42"), textReply("42"), textReply("42"))
 	wantAnswer(t, runWithKey(t, m.config(""), "sk-test"), "42\n")
 	wantAnswer(t, runWithKey(t, m.config(""), ""), "42\n")
+	wantAnswer(t, runWithKey(t, m.config(""), "sk test\t1"), "42\n")
 
 	if got := m.request(t, 0).header.Get("Authorization"); got != "Bearer sk-test" {
 		t.Errorf("Authorization = %q, want Bearer sk-test", got)
 	}
 	if got, ok := m.request(t, 1).header["Authorization"]; ok {
 		t.Errorf("Authorization = %q, want no header for an empty key", got)
+	}
+	if got := m.request(t, 2).header.Get("Authorization"); got != "Bearer sk test\t1" {
+		t.Errorf("Authorization = %q, want the key with its space and tab", got)
 	}
 }
 

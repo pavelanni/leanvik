@@ -38,7 +38,7 @@ pub fn main() -> u8 {
 /// Without signals, nobody could stop the agent in the usual way, so it doesn't start.
 priv fn cannot_watch(kind: std.sys.IoKind) -> u8 needs { std.sys.Stdio } {
     output.error("waiting for signals: $kind")
-    output.total(agent.Outcome { error: .None, steps: 0, input_tokens: 0, output_tokens: 0 }, 0)
+    output.total(agent.no_progress(), 0)
     EXIT_FAILED
 }
 
@@ -47,16 +47,19 @@ priv fn run(prepared: Prepared, signals: std.sys.SignalWatcher) -> u8
     needs { http.Client, std.sys.Host, std.tasks.Tasks }
 {
     let started = std.sys.Clock.now()
-    let ended = wait.with_signals(signals) {
-        agent.run(prepared.settings, prepared.offered, prepared.key, prepared.task)
-    } catch { std.sys.IoError { kind, .. } => return cannot_watch(kind) }
-    let (error, outcome) = match ended {
-        .Done { outcome } => (outcome.error.clone(), outcome)
-        .Signal { name, outcome } => (Option.Some("stopped by $name"), outcome)
-    }
-    if error is .Some(text) { output.error(text) }
-    output.total(outcome, std.sys.Clock.now() - started)
+    let progress = agent.no_progress()
+    let error = wait.with_signals(
+        signals,
+        { => agent.run(prepared.settings, prepared.offered, prepared.key, prepared.task, progress) },
+        { text => print_end(.Some(text.clone()), progress, started) },
+    ) catch { std.sys.IoError { kind, .. } => return cannot_watch(kind) }
+    print_end(error, progress, started)
     if error.is_some() { EXIT_FAILED } else { 0 }
+}
+
+priv fn print_end(error: Option<str>, progress: agent.Progress, started: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    if error is .Some(text) { output.error(text) }
+    output.total(progress, std.sys.Clock.now() - started)
 }
 
 /// Reads and checks everything that the agent needs. An error means wrong usage or settings.
@@ -106,7 +109,7 @@ priv fn api_key() -> Option<str> needs { std.sys.Env } fails { Problem } {
     let text = bytes.to_str() catch { std.Malformed { .. } => fail Problem { text: "LLM_API_KEY isn't valid UTF-8" } }
     let key = std.text.trim_matches(text, " \t")
     for b in std.bytes.of_str(key) {
-        if b < 32 || b >= 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
+        if (b < 32 && b != '\t') || b >= 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
     }
     if key.is_empty() { .None } else { .Some(key) }
 }

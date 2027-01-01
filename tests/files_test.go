@@ -150,6 +150,16 @@ func TestR15_LinkInsideWorks(t *testing.T) {
 	wantFile(t, filepath.Join(dir, "folder", "x"), "new")
 }
 
+// Writing through a link without a target would create the target. The model wouldn't notice where its text went.
+func TestWriteFile_LinkWithoutTarget(t *testing.T) {
+	dir := t.TempDir()
+	createLink(t, "missing", filepath.Join(dir, "link"))
+	for _, path := range []string{"link", "link/x"} {
+		wantFailedCall(t, writeFile(t, dir, path, "new"), path)
+	}
+	wantNoFile(t, filepath.Join(dir, "missing"))
+}
+
 // readFile lets the model read a file with these arguments, and returns the result. top has
 // more settings.
 func readFile(t *testing.T, top, dir string, arguments map[string]any) string {

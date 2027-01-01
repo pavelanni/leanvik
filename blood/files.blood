@@ -148,7 +148,7 @@ priv fn check_regular(resolved: str, path: str) needs { std.sys.Fs } fails { Pro
 /// Turns a path from the model into a path without symbolic links, and refuses it if it is outside of the workspace. The
 /// file itself doesn't have to exist. The workspace must be an absolute path without links. A relative path starts there.
 ///
-/// `Fs.resolve` alone isn't enough, because it also accepts a link whose target doesn't exist.
+/// `Fs.resolve` alone isn't enough, because it doesn't say if it went through a link without a target.
 pub fn files.resolve(workspace: str, path: str) -> str needs { std.sys.Fs } fails { Problem } {
     if path.is_empty() { fail Problem { text: "the path is empty" } }
     // An absolute path starts at "/".
@@ -166,7 +166,14 @@ pub fn files.resolve(workspace: str, path: str) -> str needs { std.sys.Fs } fail
             std.sys.IoError { kind: .NotFound, .. } => false
             std.sys.IoError { kind, .. } => fail in_path(path, kind)
         }
-        if there { next = std.sys.Fs.resolve(next) catch { std.sys.IoError { kind, .. } => fail in_path(path, kind) } }
+        if there {
+            next = try {
+                let target = std.sys.Fs.resolve(next)?
+                // `resolve` also accepts a link without a target, and writing would create the target.
+                std.sys.Fs.lstat(target)?
+                target
+            } catch { std.sys.IoError { kind, .. } => fail in_path(path, kind) }
+        }
         resolved = next
     }
     if !is_inside(resolved, workspace) { fail Problem { text: "$path: outside of the workspace" } }

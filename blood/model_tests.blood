@@ -15,3 +15,11 @@ test "model: the key is hidden in every form" {
         assert model.hide(text, key) == text
     }
 }
+
+test "model: an error about a wrong answer shows only the wrong value" {
+    // A server could return the key in parts, and then we wouldn't find it.
+    let object = std.json.Value.parse(r#"{"a":"secret","b":1}"#)?
+    assert wrong_format("choices", object, "a list").text == "the answer has the wrong format: choices must be a list, not an object"
+    assert wrong_format("choices", std.json.Value.parse("\"busy\"")?, "a list").text ==
+        "the answer has the wrong format: choices must be a list, not \"busy\""
+}

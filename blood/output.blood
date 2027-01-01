@@ -33,9 +33,10 @@ pub fn output.tool(step: u64, name: str, ns: u64, result: tools.Result) needs { 
 }
 
 /// Prints the last line on stderr.
-pub fn output.total(outcome: agent.Outcome, ns: u64) needs { std.sys.Stdio } {
-    let tokens = "input_tokens=${outcome.input_tokens} output_tokens=${outcome.output_tokens}"
-    std.sys.Stdio.eprintln("total steps=${outcome.steps} $tokens seconds=${output.seconds(ns)}")
+pub fn output.total(progress: agent.Progress, ns: u64) needs { std.sys.Stdio } {
+    let input = progress.input_tokens.load(.Relaxed)
+    let tokens = "input_tokens=$input output_tokens=${progress.output_tokens.load(.Relaxed)}"
+    std.sys.Stdio.eprintln("total steps=${progress.steps.load(.Relaxed)} $tokens seconds=${output.seconds(ns)}")
 }
 
 /// Seconds with two digits after the point.

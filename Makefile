@@ -12,7 +12,8 @@ BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
 
 # The shared tests that the Blood version passes already. Each PR adds more, and this list goes away with the
 # last one.
-BLOOD_TESTS := ^(TestHarness_.*|TestR02_(ContinuesText|NoText|CutOffToolCalls|TextThenToolCall|CountsAsStep|$\
+BLOOD_TESTS := ^(TestHarness_.*|TestR01_RefusedCertificate|$\
+TestR02_(ContinuesText|NoText|CutOffToolCalls|TextThenToolCall|CountsAsStep|$\
 HintForLineBreaks)|TestR04_(EmptyEndOfCutOffText|EmptyAnswer)|TestModel_.*|TestR03_(ReturnsReasoning|$\
 LeavesOutNull|CutOffText)|TestCLI_.*|TestWriteFile_.*|TestR15_(WriteStaysInside|LinkInsideWorks|$\
 ReadStaysInside)|TestR14_(SmallFile|OffsetAndLimit|PagesGiveWholeFile|LongLine|LineBreakAtLimit|LargeFile)|$\
@@ -63,10 +64,13 @@ blood-build:
 	mkdir -p build
 	cd blood && $(BLOOD) build leanvik.main -o "$(BLOOD_BIN)"
 
-# After a signal, every wait has to end. So only wait.blood calls the functions of Blood that wait.
+# After a signal, every wait has to end. So only wait.blood calls the functions of Blood that wait. This finds the usual
+# ones, not every possible one.
+WAITS := Clock\.sleep|std\.time\.sleep|std\.tasks\.[a-z]|std\.sync\.[a-z]|Task\.|CancelToken|par_|fiber_|$\
+_within\(|Signals\.|Poll\.|\.wait(_[a-z]+)?\(|close_exit\(|Process\.run|std\.sys\.run|Dns\.|http\.Client\.[a-z]
+
 blood-waits:
-	@! grep -nE 'std\.(time|tasks)\.sleep|_within\(|Signals\.|Poll\.|\.wait\(|close_exit\(|http\.Client\.(open|execute|read_body)\b' \
-		$$(ls blood/*.blood | grep -vE '/wait\.blood$$|_tests\.blood$$') \
+	@! grep -nE '$(WAITS)' $$(ls blood/*.blood | grep -vE '/wait\.blood$$|_tests\.blood$$') \
 		|| { echo "error: only blood/wait.blood may call functions that wait"; exit 1; }
 
 blood-lint: blood-waits

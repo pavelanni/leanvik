@@ -17,14 +17,16 @@ fixing local review's findings, mark it ready and wait for CodeRabbit's review.
 
 - **The main thread only waits for signals.** A task in a second thread does all the work, and also prints the answer,
   because printing can block. In Rust it is the other way round: the main thread works, and a second one waits.
-- **One file has all functions that wait.** `make blood-lint` fails if another file calls one of them. So a new wait
-  can't forget the signals.
+- **One file has all functions that wait.** `make blood-lint` fails if another file calls one of the usual functions
+  for waiting. So a new wait can't easily forget the signals.
+- **The last lines appear even if the task can't stop,** for example while the system looks up a name. Then the program
+  ends one second after the signal. In Rust, a name lookup doesn't delay the end, but blocked output ends without
+  these lines.
 - **After a signal, no more tools run.** If an answer has several tool calls, the program looks for a signal before each
   one.
-- **`main` lists everything the program may touch:** network, files, processes, TLS. Blood refuses code that sets this
-  up anywhere else.
-- **Messages are kept as JSON text.** The program never has to build the whole conversation again, and the model's
-  reasoning goes back exactly as it came.
+- **`main` lists everything the program may touch:** network, files, processes, TLS. Every other function can only use
+  what `main` gave it, and its signature says what that is.
+- **Each message is kept as JSON text.** So the model's reasoning goes back exactly as it came.
 
 ## What went wrong
 
@@ -47,3 +49,45 @@ fixing local review's findings, mark it ready and wait for CodeRabbit's review.
   workspace. The tests caught all seven.
 - **We tried unusual input by hand:** an answer with 50 MB, JSON with 100,000 levels, a path to a folder whose name
   isn't valid text, and signals while connecting and in the middle of the TLS handshake. Nothing crashed.
+
+## Review by a second AI model
+
+The review found nine problems. We fixed seven, and wrote one down as a known difference.
+
+- **The API key could appear in an error in two parts.** If an answer had the wrong format, the program printed all of
+  it. A server could return the key in two fields, and then the program didn't recognize it. Now it shows only the one
+  wrong value.
+- **`write_file` followed a link without a target** and created that target. Rust refuses this. The new case is now in
+  the shared tests.
+- **A signal during a slow name lookup** ended the program without any message. Blood can't stop a name lookup, so now
+  the main thread prints the last lines itself.
+- **A key with a space inside was refused,** although Rust accepts it. This is a shared test now too.
+- **The error for a refused certificate was hard to read.** A shared test for this already existed, but the plan had it
+  only for a later PR. It runs from now on.
+- **The check for functions that wait missed several of them,** and two sentences on this page promised too much.
+- **Links to names that aren't valid UTF-8 don't work,** also inside the workspace. This is safe, so it is only in the
+  list of [known differences](../blood-design.md#known-differences).
+- **We rejected one finding:** if the whole answer was printed in spite of a signal, the exit code is 0. The task is
+  done then, and Rust does the same.
+
+The review of the bug fix in Rust had three findings. It showed that our comment explained the fix wrongly, and that the
+test needed more time. We corrected both. The third one, about file systems, also applies to an older test, so we left it.
+
+While that review ran its own tests, several of ours failed on the same Mac: a test of the reviewer had used up all
+network ports. The AI agent had already pushed the fix by then, because its command didn't stop after the failure. The
+same commit then passed on Linux, in CI, and again on the Mac, and only after that it was merged.
+
+## What the person decided
+
+- To fix the bug in Rust first, in a PR of its own, and to merge it when its checks and reviews are clean.
+- To fix the findings of the review, mark the PR ready and wait for CodeRabbit, without asking in between.
+
+## Time and tokens
+
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| Blood PR 2, with the bug fix in Rust | 32 minutes | 399,577 | 14,635,960 | 87,786 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted as in
+[PR 0](00-setup.md#time-and-tokens), until just before this page was finished. The tokens of the second AI model aren't
+included.

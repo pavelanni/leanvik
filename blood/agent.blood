@@ -7,27 +7,46 @@ priv const CONTINUE: str = "Your answer was cut off at the output limit. Continu
 /// text that already has one, the hint would give us a second one.
 priv const CONTINUE_NEXT_CHARACTER: str = "Your answer was cut off at the output limit. Continue with the very next character, also if it is a space or a line break. Don't repeat anything and don't comment on it."
 
-/// How the task ended, and what it used.
-pub struct agent.Outcome { pub error: Option<str>, pub steps: u64, pub input_tokens: u64, pub output_tokens: u64 }
+/// What the task used so far. The main thread can read it at any time.
+pub struct agent.Progress {
+    pub steps: std.sync.Atomic<u64>,
+    pub input_tokens: std.sync.Atomic<u64>,
+    pub output_tokens: std.sync.Atomic<u64>,
+}
 
-/// Works on the task and prints the answer. This runs in a task of its own, because printing can wait too.
-pub fn agent.run(settings: config.Config, offered: tools.Tools, key: Option<str>, task: str) -> agent.Outcome
+pub fn agent.no_progress() -> agent.Progress {
+    let zero: u64 = 0
+    agent.Progress {
+        steps: std.sync.Atomic.new(zero),
+        input_tokens: std.sync.Atomic.new(zero),
+        output_tokens: std.sync.Atomic.new(zero),
+    }
+}
+
+/// Works on the task and prints the answer. Returns the error if the task failed. This runs in a task of its own, because
+/// printing can wait too.
+pub fn agent.run(
+    settings: config.Config,
+    offered: tools.Tools,
+    key: Option<str>,
+    task: str,
+    progress: agent.Progress,
+) -> Option<str>
     needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
 {
-    let outcome = agent.Outcome { error: .None, steps: 0, input_tokens: 0, output_tokens: 0 }
     let client = model.client(settings.model, key)
     try {
-        let answer = agent.work(settings, offered, client, task, mut outcome)?
+        let answer = agent.work(settings, offered, client, task, progress)?
         wait.check()?
         if !answer.ends_with("\n") { answer.push("\n") }
         std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(answer))?
+        .None
     } catch {
-        Problem { text } => { outcome.error = .Some(text) }
+        Problem { text } => .Some(text)
         // The main thread knows which signal it was.
-        Stopped {} => { outcome.error = .Some("stopped") }
-        std.sys.IoError { kind, .. } => { outcome.error = .Some("printing the answer: $kind") }
+        Stopped {} => .Some("stopped")
+        std.sys.IoError { kind, .. } => .Some("printing the answer: $kind")
     }
-    outcome
 }
 
 /// Asks the model, runs its tool calls, adds the results, and repeats until the model has given a complete answer without
@@ -37,7 +56,7 @@ priv fn agent.work(
     offered: tools.Tools,
     client: model.Client,
     task: str,
-    mut outcome: agent.Outcome,
+    progress: agent.Progress,
 ) -> str
     needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
     fails { Problem, Stopped }
@@ -48,11 +67,13 @@ priv fn agent.work(
     // The parts of a cut-off answer.
     let text = ""
 
-    while outcome.steps < settings.max_steps {
+    let steps: u64 = 0
+    while steps < settings.max_steps {
         let answer = model.ask(client, messages, definitions)?
-        outcome.steps += 1
-        outcome.input_tokens = std.u64.saturating_add(outcome.input_tokens, answer.input_tokens)
-        outcome.output_tokens = std.u64.saturating_add(outcome.output_tokens, answer.output_tokens)
+        steps += 1
+        progress.steps.store(steps, .Relaxed)
+        add(progress.input_tokens, answer.input_tokens)
+        add(progress.output_tokens, answer.output_tokens)
 
         if answer.finish is .Filtered {
             fail Problem { text: "the model's answer was stopped by a content filter" }
@@ -63,7 +84,7 @@ priv fn agent.work(
             text = ""
             messages.push(assistant(answer))
             for call in answer.tool_calls {
-                messages.push(run_call(offered, call, outcome.steps, cut_off)?)
+                messages.push(run_call(offered, call, steps, cut_off)?)
             }
             continue
         }
@@ -80,7 +101,12 @@ priv fn agent.work(
         let at_break = part.ends_with(" ") || part.ends_with("\n")
         messages.push(message("user", if at_break { CONTINUE } else { CONTINUE_NEXT_CHARACTER }))
     }
-    fail Problem { text: "stopped after ${outcome.steps} steps" }
+    fail Problem { text: "stopped after $steps steps" }
+}
+
+/// Only the task itself changes the numbers, so nothing can come between reading and writing.
+priv fn add(total: std.sync.Atomic<u64>, more: u64) {
+    total.store(std.u64.saturating_add(total.load(.Relaxed), more), .Relaxed)
 }
 
 /// Runs a tool call, prints a line about it, and returns the message with its result. If the answer was cut off, it
