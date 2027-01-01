@@ -158,6 +158,8 @@ func TestR21_InvalidSkills(t *testing.T) {
 			createFile(t, outside, "---\nname: bad\ndescription: Bad.\n---\n")
 			createLink(t, outside, path)
 		}, "outside"},
+		"link to nothing":  {func(t *testing.T, path string) { createLink(t, "/missing/SKILL.md", path) }, "No such file"},
+		"link to a device": {func(t *testing.T, path string) { createLink(t, "/dev/null", path) }, "not a regular file"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			skills := t.TempDir()

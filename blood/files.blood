@@ -129,17 +129,15 @@ priv fn take_line(fd: std.os.Fd, path: str, mut block: Block, max: u64) -> std.b
     line
 }
 
-/// Returns the first `max` bytes of a file, for the header of a skill.
+/// Returns the first `max` bytes of a regular file, for the header of a skill.
 pub fn files.start_of(path: str, max: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
     let bytes = std.bytes.Bytes.new()
     try {
-        if std.sys.Fs.lstat(path)?.kind != .File { fail Problem { text: "not a regular file" } }
         let fd = std.sys.Fs.open(path, .Read)?
         defer std.sys.Fs.close_quiet(move fd)
         while bytes.len() < max && std.sys.Fs.read_some_max(fd, mut bytes, max - bytes.len())? > 0 {}
     } catch {
         std.sys.IoError { kind, .. } => fail Problem { text: "$kind" }
-        Problem { text } => fail Problem { text: text }
     }
     bytes
 }

@@ -45,7 +45,7 @@ are fixed, mark it ready and merge. You can add a comment for CodeRabbit to skip
 
 ## Two reviews by other AI models
 
-Ergo reviewed the PR first. We fixed its findings:
+Ergo reviewed the PR first. Then GLM-5.3 reviewed it again, with the fixes:
 
 | Model | Finding | Fix |
 | --- | --- | --- |
@@ -53,12 +53,19 @@ Ergo reviewed the PR first. We fixed its findings:
 | Ergo | After a signal, the agent never ended if nobody read stderr. This came with PR 2 | The last lines are printed in a task too, with a time limit |
 | Ergo | Two byte order marks, or a special space after the header, made a skill invalid | Accepted, as in Rust |
 | Ergo | A skill with the name `True` is `true` in Rust | Added to the list of differences |
+| GLM-5.3 | If somebody read stderr again just when the agent gave up, it printed its last lines twice | Only one part of the program can print them |
+| GLM-5.3 | The warning about a link to nothing said that it leads outside | The right reason, as in Rust |
+| GLM-5.3 | A signal in the very last moment changed the exit code. This came with PR 2 | The program watches for signals until it ends |
+| GLM-5.3 | Two more differences between the YAML parsers | Added to the list of differences |
 
 Ergo had put the second one aside, because it was older than this PR. But the specification says that the agent ends
 after about one second. Both serious findings have a shared test now, and Rust passes them.
 
-Ergo also found a problem in both versions: if a server escapes the API key twice, errors show it in that form. This is an
-issue of its own.
+**Our fix for the full stderr had a bug itself,** and the second review found it. Two parts of the program could print the
+last lines, and nothing stopped them from both doing it. Without a second review, we would have merged it.
+
+Ergo also found a problem in both versions: if a server escapes the API key twice, errors show it in that form. This
+is an issue of its own.
 
 ## What the person decided
 
@@ -69,7 +76,7 @@ issue of its own.
 
 | Session | Working time | New input tokens | Cached input tokens | Output tokens |
 | --- | --- | --- | --- | --- |
-| Blood PR 4 | 13 minutes | 230,473 | 6,229,165 | 50,999 |
+| Blood PR 4 | 16 minutes | 252,725 | 8,881,924 | 61,648 |
 
 The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted as in
 [PR 0](00-setup.md#time-and-tokens), until just before this page was finished. The tokens of the two reviewers aren't

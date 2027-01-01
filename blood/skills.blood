@@ -84,6 +84,8 @@ priv fn skills.read(folder: str, name: std.path.OsPath, shown: str) -> skills.Sk
     for c in path.chars() { if is_control(c) { fail bad_path } }
 
     let target = std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, .. } => fail Problem { text: "$kind" } }
+    let stat = std.sys.Fs.lstat(target) catch { std.sys.IoError { kind, .. } => fail Problem { text: "$kind" } }
+    if stat.kind != .File { fail Problem { text: "not a regular file" } }
     // The model couldn't read it.
     if !files.is_inside(target, folder) { fail Problem { text: "the link leads outside of the skills folder" } }
     let bytes = files.start_of(target, MAX_HEADER_BYTES)?

@@ -56,15 +56,13 @@ pub fn wait.with_signals(
     let waker = poller.waker(WAKE_TOKEN)?
     defer std.sys.Waker.release(move waker)
     let done = std.sync.Atomic.new(false)
+    // Whoever sets this first prints the last lines, so that nobody prints them twice.
     let reported = std.sync.Atomic.new(false)
     scope {
         let token = std.tasks.scope_token()
         let running = fork {
             let error = work()
-            if !std.tasks.scope_cancelled() {
-                report(error)
-                reported.store(true, .Release)
-            }
+            if !std.tasks.scope_cancelled() && !reported.swap(true, .AcqRel) { report(error) }
             done.store(true, .Release)
             waker.wake()
             error
@@ -76,7 +74,11 @@ pub fn wait.with_signals(
             let left: Option<u64> = .None
             if stopped_by is .Some(name) {
                 let now = std.sys.Clock.now()
-                if now >= deadline { finish(mut poller, waker, .Some("stopped by $name"), report, REPORT_NS) }
+                if now >= deadline {
+                    // The task already tries to print them, and nobody reads them.
+                    if reported.swap(true, .AcqRel) { std.sys.Process.exit(EXIT_FAILED) }
+                    finish(mut poller, waker, .Some("stopped by $name"), report, REPORT_NS)
+                }
                 left = .Some(std.u64.saturating_sub(deadline, now))
             }
             let _woken: Option<u64> = try std.sys.Poll.wait(mut poller, mut events, left)
@@ -92,7 +94,7 @@ pub fn wait.with_signals(
             }
         }
         let error = std.tasks.Task.join_ok(move running)
-        if stopped_by is .Some(name) && !reported.load(.Acquire) {
+        if stopped_by is .Some(name) && !reported.swap(true, .AcqRel) {
             // Without an error, the whole answer was printed in spite of the signal, so the task is done.
             let last: Option<str> = if error.is_some() { .Some("stopped by $name") } else { .None }
             finish(mut poller, waker, last, report, GRACE_NS)

@@ -38,7 +38,10 @@ pub fn main() -> u8 {
             std.tasks.PoolTasks, http.DnsLookup, tls.awslc.Sys, tls.awslc.Live,
             http.Client.Reactor(model.http_settings()),
         } {
-            run(prepared, signals)
+            // Ends here, because a signal after the watcher is closed would change the exit code.
+            let code = run(prepared, signals)
+            std.sys.Process.exit(code)
+            code
         }
     }
 }
