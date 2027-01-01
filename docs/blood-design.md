@@ -107,8 +107,8 @@ JSON, processes and signals are in Blood's standard library.
 
 ## Tests
 
-- **The shared Go tests decide.** There are 125 of them. PRs 1 to 3 have a list of the tests that must pass, and the
-  list only grows. From PR 4 on, all of them must pass.
+- **The shared Go tests decide.** There are more than 125 of them. PRs 1 to 3 have a list of the tests that must pass, and
+  the list only grows. From PR 4 on, all of them must pass.
 - **New shared tests** come from the lessons of the trial. Rust must pass them too: a key with escaped letters and
   hyphens, such as `\u002d`, a signal while the text of an answer is still coming, and a server that closes the
   connection between two requests.

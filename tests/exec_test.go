@@ -166,7 +166,7 @@ func TestR09_ExecCutsLargeOutput(t *testing.T) {
 
 // The shell can end while its last output is still in the pipe. To get this often, the command pauses the
 // agent, and a program in the background continues it after the shell has ended. One call can still work by
-// chance, so there are 15.
+// chance, so there are 8.
 func TestR07_ExecKeepsLastOutput(t *testing.T) {
 	// It continues the agent several times, because on a slow computer, the first time can be before the pause.
 	const pause = "(for i in 1 2 3 4 5 6 7 8 9; do sleep 0.2; kill -CONT $PPID; done) >/dev/null 2>&1 & kill -STOP $PPID; "
@@ -177,7 +177,7 @@ func TestR07_ExecKeepsLastOutput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls []toolCall
-			for i := range 15 {
+			for i := range 8 {
 				calls = append(calls, toolCall{strconv.Itoa(i), "exec", args(map[string]any{"command": pause + tt.command})})
 			}
 			m := newMockModel(t, toolReply(calls...), textReply("done"))

@@ -48,3 +48,34 @@ review.
 - **We ran 20 unusual commands by hand,** with both versions: 200 commands in one answer, 300 MB of output, a command
   that stops itself or kills its group, and signals at different moments. The results were the same, except for the
   differences above. Both versions were about equally fast.
+
+## Two reviews by other AI models
+
+This time, two models reviewed the PR one after the other: first Ergo, then GLM-5.3, which saw the fixes for the first
+review. We fixed all five findings.
+
+| Model | Finding | Fix |
+| --- | --- | --- |
+| Ergo | If a signal came in the last moments of a command, the program still printed a line for it | One more look for a signal at the end |
+| Ergo | On a slow computer, the shared test that pauses the agent could pause it forever | It continues the agent several times |
+| Ergo | This page said that no command can see the API key. But a command can read the environment of the agent, as the [specification](../../SPEC.md#left-out-on-purpose) says | Corrected |
+| Ergo | The design said that every wait can be cancelled. A wait of 1 millisecond can't | Corrected |
+| GLM-5.3 | The same shared test used about 40% of its time limit | 8 calls in place of 15 |
+
+The first finding happened in 13 of 48 tries with a signal just before the time limit. After the fix, it didn't happen
+again. The test with 8 calls still fails every time if we remove the code that it checks, in both languages.
+
+## What the person decided
+
+- To have two local reviews, with different models, and no review by CodeRabbit.
+- To merge when all findings are fixed, without asking again.
+
+## Time and tokens
+
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| Blood PR 3 | 19 minutes | 121,468 | 4,958,182 | 32,027 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted as in
+[PR 0](00-setup.md#time-and-tokens), until just before this page was finished. The tokens of the two reviewers aren't
+included.
