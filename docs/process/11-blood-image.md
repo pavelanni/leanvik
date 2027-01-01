@@ -23,12 +23,13 @@ programs that must not be in it.
 
 ## What went wrong
 
-- **A shared test was wrong, and only Blood showed it.** To check that no output is lost, the test pauses the agent, and a
-  program in the background of the command continues it. But the pause doesn't reach all threads of a program at the same
-  time. Blood uses two threads. Sometimes, the second one still saw the end of the command and stopped the program in the
-  background. Then nobody continued the agent. Under load, this happened in 17 of 96 cases in Blood, and never in Rust,
-  which uses one thread. A review of [PR 3](09-blood-exec.md) had already found a part of this
-  problem, but our fix then wasn't enough. Now the test itself continues the agent: 0 of 96 cases failed in both versions.
+- **A shared test was wrong, and only Blood showed it.** To check that no output is lost, the test pauses the agent, and
+  a program in the background of the command continues it. But the pause doesn't reach all threads of a program at the
+  same time. Both versions have a thread that only waits for signals. In Rust, the main thread does the work, and in
+  Blood another one does. Sometimes, this one still saw the end of the command and stopped the program in the background.
+  Then nobody continued the agent. Under load, this happened in 17 of 96 cases in Blood, and never in Rust. A review of
+  [PR 3](09-blood-exec.md) had already found a part of this problem, but our fix then wasn't enough. Now the test itself
+  continues the agent, and 0 of 96 cases failed in both versions.
 - **A change in CI would have lost a check.** The plan replaced one command in CI with another one. Only the old one also
   ran our check for functions that wait.
 - **The first measurements were wrong.** One script ran twice at the same time, and the test certificate for the memory
@@ -49,7 +50,11 @@ says nothing about the speed of the agents.
 - **For Rust:** the AI model has seen much more Rust than Blood.
 - **One run per language** is an example, not a measurement.
 
-Also, the sessions for Rust include the plan for each PR. For Blood, one plan for all PRs came before.
+Also, the PRs don't match exactly:
+
+- The sessions for Rust include the plan for each PR. For Blood, one plan for all PRs came before, and isn't counted.
+- PR 1 in Blood also has a part of PR 0 in Rust, which took 11 minutes and 41,240 output tokens.
+- Cut-off answers and reasoning are in PR 4 in Rust, and in PR 2 in Blood.
 
 ### The work
 
@@ -63,14 +68,16 @@ Also, the sessions for Rust include the plan for each PR. For Blood, one plan fo
 
 - **Refused builds** are commands that build, check or test, where the compiler refused the code. The numbers are
   approximate, see the [design](../blood-design.md#comparison-with-rust). PR 2 in Blood includes a bug fix in Rust.
-- **Not in the table:** the compiler also refused 7 of 17 builds in the trial, and 14 of 22 in the experiments before the
-  plan. So a part of the learning happened earlier.
-- **The compiler refused Blood code much more often:** 19 of 65 builds in PRs 1 to 4, and 4 of 79 in Rust. Even so,
-  the work in Blood didn't take longer, because the decisions and the tests already existed.
+- **Not in the table:** the [trial](06-blood-trial.md) took 48 minutes, and the compiler refused 7 of 17 builds. In the
+  experiments before the plan, it refused 14 of 22. So a part of the learning happened earlier.
+- **The compiler refused Blood code much more often:** 19 of 65 builds in PRs 1 to 4, and 4 of 79 in Rust.
+- **Blood wasn't faster to write.** PRs 1 to 4 took 80 minutes, and 92 in Rust. But with the trial, it is 128 minutes for
+  Blood, and with PR 0, 103 for Rust. And Blood started with finished decisions and tests.
 
 ### The programs
 
-Measured on a server with RHEL 10 on x86-64, both from the same commit:
+Measured on a server with RHEL 10 on x86-64. We built both images from this branch, so the Rust one is newer than
+`rust/v0.1.0`:
 
 | | Rust | Blood |
 | --- | --- | --- |
@@ -96,6 +103,6 @@ The goal of a second language was to find places where the text or the tests wer
   for Blood showed it, see [PR 2](08-blood-loop.md).
 - **A missing rule:** does the agent try again after it refused a certificate? A review of the Rust version had asked this
   too, and for Blood we had to decide it. Now R1 says no, and we changed Rust.
-- **A test that fitted only a program with one thread,** see above.
+- **A test that fitted only a program that works in its main thread,** see above.
 
 The [known differences](../blood-design.md#known-differences) are what is left.
