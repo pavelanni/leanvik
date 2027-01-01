@@ -1,0 +1,26 @@
+namespace leanvik
+
+test "main: the settings file comes before or after the task" {
+    for words in [["--config", "a.toml", "question"], ["question", "--config", "a.toml"]] {
+        let args = parse_args(words.map { word => std.bytes.Bytes.from_vec(std.bytes.of_str(word)) })?
+        assert args.config.to_str_lossy() == "a.toml"
+        assert args.task == "question"
+    }
+}
+
+test "main: the key has no spaces around it, and an empty key is no key" {
+    provide { std.sys.Env.Test } {
+        assert api_key()? is .None
+        std.sys.Env.Test.set("LLM_API_KEY", " \t")
+        assert api_key()? is .None
+        std.sys.Env.Test.set("LLM_API_KEY", " sk-test\t ")
+        assert (api_key()? ?? "") == "sk-test"
+    }
+}
+
+test "output: a message stays one line without control characters" {
+    provide { std.sys.Stdio.Capture } {
+        output.error("a\nb\u{1b}[2Jc\u{9b}d\u{7f}é")
+        assert std.sys.Stdio.Capture.stderr_text()? == "error: a b [2Jc d é\n"
+    }
+}

@@ -1,0 +1,308 @@
+/// The settings of the agent, from one TOML file.
+namespace leanvik
+
+/// Every text error in the program. The message is ready for a person or the model.
+pub struct Problem { pub text: str }
+
+/// All settings. The names of the fields are the keys in the file, see "Names of the settings" in SPEC.md.
+pub struct config.Config {
+    pub system_prompt: str,
+    pub allowed_tools: Vec<str>,
+    pub workspace: str,
+    pub skills_dir: Option<str>,
+    pub max_steps: u64,
+    pub exec_timeout_seconds: u64,
+    pub mcp_timeout_seconds: u64,
+    pub max_result_bytes: u64,
+    pub model: config.Model,
+}
+
+/// The table `[model]`.
+pub struct config.Model { pub base_url: str, pub name: str, pub timeout_seconds: u64, pub max_retries: u64 }
+
+/// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last one
+/// removes this list. The other keys of the model aren't here, because this version stops before it needs
+/// a model.
+priv const NOT_SUPPORTED_YET: [str; 9] = [
+    "mcp", "mcp_timeout_seconds", "allowed_tools", "workspace", "skills_dir", "max_steps", "exec_timeout_seconds",
+    "max_result_bytes", "model.max_retries",
+]
+
+/// The smallest limit for results. The markers at the end of a result need some of it.
+priv const MIN_RESULT_BYTES: u64 = 256
+
+/// The largest number of steps and of retries, as in the Rust version.
+priv const MAX_COUNT: u64 = 4294967295
+
+/// Reads the settings from a file. Errors start with the path.
+pub fn config.load(path: std.path.OsPath) -> config.Config needs { std.sys.Fs } fails { Problem } {
+    try { config.read(path)? } catch { Problem { text } => fail Problem { text: "${path.to_str_lossy()}: $text" } }
+}
+
+priv fn config.read(path: std.path.OsPath) -> config.Config needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.bytes.Bytes.new()
+    std.sys.Fs.read_into_os(path, mut bytes) catch { std.sys.IoError { kind, .. } => fail Problem { text: "$kind" } }
+    let text = bytes.to_str() catch { std.Malformed { .. } => fail Problem { text: "the file isn't valid UTF-8" } }
+    let settings = config.parse(text)?
+    config.check_folder("workspace", settings.workspace)?
+    if settings.skills_dir is .Some(dir) { config.check_folder("skills_dir", dir)? }
+    // Last, so that a wrong value is reported as wrong, and not as unsupported.
+    config.check_supported(text)?
+    settings
+}
+
+/// Refuses settings that this version would have to ignore.
+priv fn config.check_supported(text: str) fails { Problem } {
+    for key in NOT_SUPPORTED_YET {
+        if config.line_of(text, key.split(".")) is .Some(_) { fail Problem { text: "$key isn't supported yet" } }
+    }
+}
+
+/// The error doesn't have the path, because it is a value from the file.
+pub fn config.check_folder(key: str, path: str) needs { std.sys.Fs } fails { Problem } {
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind, .. } => fail Problem { text: "$key: $kind" }
+    }
+    if stat.kind != .Dir { fail Problem { text: "$key: not a folder" } }
+}
+
+/// Turns the text of a settings file into settings, and checks everything except the folders.
+pub fn config.parse(text: str) -> config.Config fails { Problem } {
+    // The messages of the parser are fixed texts, so they never have a value from the file.
+    let root = toml.parse(text) catch { toml.Error { line, msg, .. } => fail Problem { text: "line $line: $msg" } }
+    let top = config.Section { text: text.clone(), path: [], table: root }
+    top.check_keys([
+        "system_prompt", "allowed_tools", "workspace", "skills_dir", "max_steps", "exec_timeout_seconds",
+        "mcp_timeout_seconds", "max_result_bytes", "model", "mcp",
+    ])?
+    let model = top.section("model")?
+    model.check_keys(["base_url", "name", "timeout_seconds", "max_retries"])?
+
+    let settings = config.Config {
+        system_prompt: top.required("system_prompt")?,
+        allowed_tools: top.texts("allowed_tools")? ?? [],
+        workspace: top.string("workspace")? ?? ".",
+        skills_dir: top.string("skills_dir")?,
+        max_steps: top.count("max_steps", 40, 1)?,
+        exec_timeout_seconds: top.number("exec_timeout_seconds", 120, 1)?,
+        mcp_timeout_seconds: top.number("mcp_timeout_seconds", 120, 1)?,
+        max_result_bytes: top.number("max_result_bytes", 32768, MIN_RESULT_BYTES)?,
+        model: config.Model {
+            base_url: model.required("base_url")?,
+            name: model.required("name")?,
+            timeout_seconds: model.number("timeout_seconds", 300, 1)?,
+            // 0 is useful here: no retries.
+            max_retries: model.count("max_retries", 5, 0)?,
+        },
+    }
+    if config.address_problem(settings.model.base_url) is .Some(problem) { fail model.problem("base_url", ": $problem") }
+
+    let servers = top.section("mcp")?
+    for name in servers.keys() { config.check_server(servers, name)? }
+    for tool in settings.allowed_tools {
+        if config.tool_problem(tool, servers.keys()) is .Some(problem) { fail top.problem("allowed_tools", ": $problem") }
+    }
+    // The model reads skills with this tool.
+    if settings.skills_dir.is_some() && !settings.allowed_tools.contains("read_file") {
+        fail top.problem("skills_dir", " needs read_file in allowed_tools")
+    }
+    settings
+}
+
+/// What is wrong with the model's address. Never shows it, because it could have a password.
+priv fn config.address_problem(address: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(address.trim())
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return .Some("it must start with http:// or https://")
+    }
+    if address.contains("?") || address.contains("#") { return .Some("it can't have a ? or #") }
+    let url = std.url.parse(address) catch { std.Malformed { .. } => return .Some("not a valid address") }
+    if !url.userinfo.is_empty() { return .Some("it can't have a user or password") }
+    .None
+}
+
+/// Checks one MCP server:
+///
+/// - Its name has at least one character, and only ASCII letters, digits and hyphens.
+/// - It has either `url` or `command`, not both and not neither.
+/// - The one that it has isn't empty. A command needs a program, so its first text isn't empty.
+///
+/// The settings don't keep the servers yet, because this version has no MCP client.
+priv fn config.check_server(servers: config.Section, name: str) fails { Problem } {
+    let valid = !name.is_empty()
+    for b in std.bytes.of_str(name) {
+        if !((b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '-') { valid = false }
+    }
+    if !valid { fail Problem { text: "mcp: the server name \"$name\" can have only letters, digits and hyphens" } }
+
+    let server = servers.section(name)?
+    server.check_keys(["url", "command", "token_env"])?
+    let url = server.string("url")?
+    let command = server.texts("command")?
+    server.string("token_env")?
+    if url.is_some() && command.is_some() { fail servers.problem(name, " has both url and command") }
+    if url.is_none() && command.is_none() { fail servers.problem(name, " needs either url or command") }
+    if url is .Some(address) && is_blank(address) { fail server.problem("url", " is empty") }
+    if command is .Some(words) && (words.is_empty() || is_blank(words[0])) {
+        fail server.problem("command", " has no program")
+    }
+}
+
+/// What is wrong with a name in `allowed_tools`. These names can exist:
+///
+/// - the built-in tools `exec`, `read_file` and `write_file`
+/// - `<server>__<tool>`, if there is such a server and the tool's name isn't empty. Whether the server really
+///   has this tool is only known after its start.
+priv fn config.tool_problem(tool: str, servers: Vec<str>) -> Option<str> {
+    if tool == "exec" || tool == "read_file" || tool == "write_file" { return .None }
+    // The first "__" ends the server's name, because that name can't have an underscore.
+    let end = tool.find("__") ?? 0
+    if end == 0 { return .Some("unknown tool \"$tool\"") }
+    let server = tool[0..end]
+    if !servers.contains(server) { return .Some("$tool needs the MCP server $server, but there is no [mcp.$server]") }
+    if tool.len() == end + 2 { return .Some("unknown tool \"$tool\"") }
+    .None
+}
+
+/// A table of the file. `path` has the keys that lead to it, and `text` is the whole file.
+priv struct config.Section { text: str, path: Vec<str>, table: toml.Value }
+
+/// An error about a key of this table, for example `line 3: model.name is empty`. Someone could put a secret
+/// into the file, and stderr often ends up in a log. So errors have the names of keys, but never a value.
+priv fn config.Section.problem(s: config.Section, key: str, message: str) -> Problem {
+    let path = s.path.clone()
+    path.push(key.clone())
+    let name = std.text.join(path, ".")
+    match config.line_of(s.text, path) {
+        .Some(line) => Problem { text: "line $line: $name$message" }
+        .None => Problem { text: "$name$message" }
+    }
+}
+
+/// The names of all keys in this table.
+priv fn config.Section.keys(s: config.Section) -> Vec<str> {
+    let names: Vec<str> = []
+    if s.table is .Table(entries) { for entry in entries { names.push(entry.key.clone()) } }
+    names
+}
+
+/// Refuses keys that aren't in `known`.
+priv fn config.Section.check_keys(s: config.Section, known: Vec<str>) fails { Problem } {
+    for key in s.keys() {
+        if known.contains(key) { continue }
+        let path = s.path.clone()
+        path.push(key.clone())
+        let line = config.line_of(s.text, path) ?? 1
+        fail Problem { text: "line $line: unknown field \"${std.text.join(path, ".")}\"" }
+    }
+}
+
+/// The table under this key. A missing one is an empty one.
+priv fn config.Section.section(s: config.Section, key: str) -> config.Section fails { Problem } {
+    let path = s.path.clone()
+    path.push(key.clone())
+    match s.table.get(key) {
+        .None => config.Section { text: s.text.clone(), path, table: toml.Value.Table { entries: [] } }
+        .Some(table) => {
+            if table is .Table(_) { return config.Section { text: s.text.clone(), path, table } }
+            fail s.problem(key, " must be a table")
+        }
+    }
+}
+
+priv fn config.Section.string(s: config.Section, key: str) -> Option<str> fails { Problem } {
+    match s.table.get(key) {
+        .None => .None
+        .Some(.Str(v)) => .Some(v)
+        .Some(_) => fail s.problem(key, " must be a text")
+    }
+}
+
+/// A text that has to be there, with more than whitespace.
+priv fn config.Section.required(s: config.Section, key: str) -> str fails { Problem } {
+    let .Some(text) = s.string(key)? else { fail s.problem(key, " is missing") }
+    if is_blank(text) { fail s.problem(key, " is empty") }
+    text
+}
+
+priv fn config.Section.texts(s: config.Section, key: str) -> Option<Vec<str>> fails { Problem } {
+    let .Some(value) = s.table.get(key) else { return .None }
+    let .Array(items) = value else { fail s.problem(key, " must be a list of texts") }
+    let texts: Vec<str> = []
+    for item in items {
+        let .Str(v) = item else { fail s.problem(key, " must be a list of texts") }
+        texts.push(v.clone())
+    }
+    .Some(texts)
+}
+
+priv fn config.Section.number(s: config.Section, key: str, default: u64, min: u64) -> u64 fails { Problem } {
+    let .Some(value) = s.table.get(key) else { return default }
+    let .Int(v) = value else { fail s.problem(key, " must be a whole number") }
+    if v < 0 || v.to_u64() < min { fail s.problem(key, " must be at least $min") }
+    v.to_u64()
+}
+
+/// A number of steps or retries, which can't be as large as a time or a size.
+priv fn config.Section.count(s: config.Section, key: str, default: u64, min: u64) -> u64 fails { Problem } {
+    let n = s.number(key, default, min)?
+    if n > MAX_COUNT { fail s.problem(key, " can be at most $MAX_COUNT") }
+    n
+}
+
+/// The line of a key, or of the first key or header below it. The values of `toml.parse` have no lines, so
+/// this reads the file again, in the form that keeps every position.
+priv fn config.line_of(text: str, path: Vec<str>) -> Option<u64> {
+    let doc = toml.parse_cst_bytes_with(text, .V1_1) catch { toml.Error { .. } => return .None }
+    for section in doc.sections {
+        let base: Vec<str> = []
+        for part in section.addr { base.push(part.key.clone()) }
+        if config.starts_with(base, path) { return .Some(config.line_at(text, section.header_line_span.start)) }
+        for item in section.items {
+            let .Entry(entry) = item else { continue }
+            let found = config.find_key(base, entry.keys, entry.key_span, entry.value, path)
+            if found is .Some(at) { return .Some(config.line_at(text, at)) }
+        }
+    }
+    .None
+}
+
+/// Where `path` is in an entry: its own key, or a key of its inline table.
+priv fn config.find_key(
+    base: Vec<str>, keys: Vec<toml.KeySegment>, span: toml.Span, value: toml.CstValue, path: Vec<str>,
+) -> Option<u64> {
+    let full = base.clone()
+    for key in keys { full.push(key.name.clone()) }
+    if config.starts_with(full, path) { return .Some(span.start) }
+    if value is .InlineTable(table) && config.starts_with(path, full) {
+        for entry in table.entries {
+            let found = config.find_key(full, entry.keys, entry.key_span, entry.value, path)
+            if found.is_some() { return found }
+        }
+    }
+    .None
+}
+
+priv fn config.starts_with(path: Vec<str>, start: Vec<str>) -> bool {
+    if path.len() < start.len() { return false }
+    for i in 0..start.len() {
+        if path[i] != start[i] { return false }
+    }
+    true
+}
+
+priv fn config.line_at(text: str, at: u64) -> u64 {
+    let line: u64 = 1
+    for i in 0..at {
+        if text.byte(i) == '\n' { line += 1 }
+    }
+    line
+}
+
+/// Whether a text is empty or has only whitespace.
+pub fn is_blank(text: str) -> bool {
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) { return false }
+    }
+    true
+}

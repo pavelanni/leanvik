@@ -1,0 +1,85 @@
+/// The command line.
+namespace leanvik
+
+/// Exit code for wrong usage or settings.
+pub const EXIT_USAGE: u8 = 2
+
+/// The arguments of the command line.
+priv struct Args {
+    config: std.path.OsPath,
+    /// The task as it was written, so `-` still means stdin.
+    task: str,
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { prepare()? } catch { Problem { text } => output.error(text) }
+        EXIT_USAGE
+    }
+}
+
+/// Reads and checks everything that the agent needs. An error means wrong usage or settings.
+priv fn prepare() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let args = parse_args(std.os.args_bytes())?
+    config.load(args.config)?
+    api_key()?
+    // Last, so that wrong settings are reported without waiting for stdin.
+    read_task(args.task)?
+    fail Problem { text: "this version can't run tasks yet" }
+}
+
+/// Reads `--config <file>` and the task, in any order. The path can have any bytes, the task must be UTF-8.
+priv fn parse_args(args: Vec<std.bytes.Bytes>) -> Args fails { Problem } {
+    let config: Option<std.path.OsPath> = .None
+    let task: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        let text = args[i].to_str() catch { std.Malformed { .. } => fail Problem { text: "the task isn't valid UTF-8" } }
+        i += 1
+        if text == "--config" {
+            if i == args.len() || args[i].is_empty() { fail Problem { text: "--config needs a file" } }
+            if config.is_some() { fail Problem { text: "--config is there more than once" } }
+            config = .Some(std.path.OsPath.from_bytes(args[i]))
+            i += 1
+            continue
+        }
+        // A lone hyphen means stdin. Everything else with a hyphen could be a mistyped option.
+        if text.starts_with("-") && text != "-" {
+            fail Problem {
+                text: "unknown option $text (usage: leanvik --config <file> <task>, or - to read the task from stdin)"
+            }
+        }
+        if task.is_some() { fail Problem { text: "more than one task. Put the task in quotes" } }
+        task = .Some(text)
+    }
+    let .Some(path) = config else { fail Problem { text: "missing --config <file>" } }
+    let .Some(words) = task else { fail Problem { text: "missing task" } }
+    Args { config: path, task: words }
+}
+
+/// The key for the model server, without spaces around it. An empty variable is the usual way to say "no key".
+/// The errors don't show the key.
+priv fn api_key() -> Option<str> needs { std.sys.Env } fails { Problem } {
+    let .Some(bytes) = std.sys.Env.var_bytes("LLM_API_KEY") else { return .None }
+    let text = bytes.to_str() catch { std.Malformed { .. } => fail Problem { text: "LLM_API_KEY isn't valid UTF-8" } }
+    let key = std.text.trim_matches(text, " \t")
+    for b in std.bytes.of_str(key) {
+        if b < 32 || b >= 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
+    }
+    if key.is_empty() { .None } else { .Some(key) }
+}
+
+/// Returns the text of the task, from stdin if the task is `-`.
+priv fn read_task(task: str) -> str needs { std.sys.Stdio } fails { Problem } {
+    let text = task.clone()
+    if task == "-" {
+        let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch {
+            std.sys.IoError { kind, .. } => fail Problem { text: "reading the task from stdin: $kind" }
+        }
+        text = bytes.to_str() catch {
+            std.Malformed { .. } => fail Problem { text: "the task from stdin isn't valid UTF-8" }
+        }
+    }
+    if is_blank(text) { fail Problem { text: "the task is empty" } }
+    text
+}

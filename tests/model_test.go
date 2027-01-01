@@ -101,7 +101,7 @@ func TestModel_APIKey(t *testing.T) {
 }
 
 func TestModel_InvalidAPIKey(t *testing.T) {
-	for _, key := range []string{"sk-secret\n", "sk-secret\xff"} {
+	for _, key := range []string{"sk-secret\n", "sk-secret\xff", "sk-secreté", "sk-secret\u0085"} {
 		got := runWithKey(t, minimalConfig, key)
 		wantUsageError(t, got, "LLM_API_KEY")
 		if strings.Contains(got.stderr, "sk-secret") {

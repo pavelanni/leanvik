@@ -1,0 +1,103 @@
+namespace leanvik
+
+priv const MINIMAL: str = "system_prompt = \"You answer questions.\"\n[model]\nbase_url = \"http://localhost:8000/v1\"\nname = \"my-model\"\n"
+
+/// The error of these settings, or an empty text if they are valid.
+priv fn config.error_of(text: str) -> str {
+    config.parse(text) catch { Problem { text: message } => return message }
+    ""
+}
+
+test "config: defaults match the specification" {
+    let settings = config.parse(MINIMAL)?
+    assert settings.system_prompt == "You answer questions."
+    assert settings.allowed_tools.is_empty()
+    assert settings.workspace == "."
+    assert settings.skills_dir is .None
+    assert settings.max_steps == 40
+    assert settings.exec_timeout_seconds == 120
+    assert settings.mcp_timeout_seconds == 120
+    assert settings.max_result_bytes == 32768
+    assert settings.model.base_url == "http://localhost:8000/v1"
+    assert settings.model.name == "my-model"
+    assert settings.model.timeout_seconds == 300
+    assert settings.model.max_retries == 5
+}
+
+test "config: reads every key" {
+    let settings = config.parse("""
+        system_prompt = "You answer questions about contracts."
+        allowed_tools = ["exec", "read_file", "crm__find_customer"]
+        workspace = "work"
+        skills_dir = "skills"
+        max_steps = 1
+        exec_timeout_seconds = 2
+        mcp_timeout_seconds = 3
+        max_result_bytes = 256
+        [model]
+        base_url = "https://example.com/v1"
+        name = "other"
+        timeout_seconds = 5
+        max_retries = 0
+        [mcp.crm]
+        url = "http://localhost:9000/mcp"
+        token_env = "CRM_TOKEN"
+        [mcp.files]
+        command = ["files-server", "--stdio"]
+        """)?
+    assert settings.system_prompt == "You answer questions about contracts."
+    assert settings.allowed_tools == ["exec", "read_file", "crm__find_customer"]
+    assert settings.workspace == "work"
+    assert (settings.skills_dir ?? "") == "skills"
+    assert settings.max_steps == 1
+    assert settings.exec_timeout_seconds == 2
+    assert settings.mcp_timeout_seconds == 3
+    assert settings.max_result_bytes == 256
+    assert settings.model.base_url == "https://example.com/v1"
+    assert settings.model.name == "other"
+    assert settings.model.timeout_seconds == 5
+    assert settings.model.max_retries == 0
+}
+
+test "config: a result needs at least 256 bytes" {
+    assert config.error_of("max_result_bytes = 255\n$MINIMAL") == "line 1: max_result_bytes must be at least 256"
+}
+
+test "config: errors have the line, also in other forms of a table" {
+    assert config.error_of("system_prompt = \"a\"\nmodel.base_url = \"http://h\"\nmodel.name = 5\n")
+        == "line 3: model.name must be a text"
+    assert config.error_of("system_prompt = \"a\"\nmodel = { base_url = \"http://h\", nam = \"b\" }\n")
+        == "line 2: unknown field \"model.nam\""
+    assert config.error_of("model = 5\nsystem_prompt = \"a\"\n") == "line 1: model must be a table"
+    assert config.error_of("$MINIMAL[[mcp]]\n") == "line 5: mcp must be a table"
+}
+
+test "config: skills need read_file" {
+    assert config.error_of("skills_dir = \"skills\"\n$MINIMAL").contains("read_file")
+    assert config.error_of("skills_dir = \"skills\"\nallowed_tools = [\"read_file\"]\n$MINIMAL") == ""
+}
+
+test "config: other whitespace is empty too" {
+    assert config.error_of(MINIMAL.replace("my-model", "\u{a0}\u{2003}")) == "line 4: model.name is empty"
+}
+
+test "config: the model's address" {
+    for address in ["http://h", "https://h:8443/v1/", "HTTP://h/v1"] {
+        assert config.error_of(MINIMAL.replace("http://localhost:8000/v1", address)) == ""
+    }
+    for address in ["http:/h/v1", "http://h:99999/v1", "http://h/v1?", "http://h/v1#", "//h/v1"] {
+        assert config.error_of(MINIMAL.replace("http://localhost:8000/v1", address)).contains("model.base_url")
+    }
+}
+
+test "config: folders must exist" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        std.sys.Fs.write("/file", b"")?
+        config.check_folder("workspace", "/work")?
+        for path in ["", "/file", "/missing"] {
+            let found: Result<(), Problem> = try config.check_folder("workspace", path)
+            assert found is .Err(_)
+        }
+    }
+}

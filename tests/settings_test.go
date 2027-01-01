@@ -67,6 +67,8 @@ func TestSettings_Invalid(t *testing.T) {
 		{"no model name", strings.Replace(minimalConfig, "name", "#", 1), []string{"name"}},
 		{"text instead of a number", "max_steps = \"5\"\n" + minimalConfig, []string{"line 1"}},
 		{"negative number", "max_steps = -1\n" + minimalConfig, []string{"line 1"}},
+		{"too many steps", "max_steps = 4294967296\n" + minimalConfig, []string{"line 1"}},
+		{"too many retries", minimalConfig + "max_retries = 4294967296\n", []string{"line 6"}},
 		{"key twice", "max_steps = 1\nmax_steps = 2\n" + minimalConfig, []string{"line 2"}},
 		{"line break in a key", `"a\nb" = 1` + "\n" + minimalConfig, []string{"unknown field"}},
 	}

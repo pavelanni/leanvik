@@ -71,7 +71,7 @@ same tests:
 
 | Scope | Rust | Blood |
 | --- | --- | --- |
-| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | Planned |
+| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | [Started](docs/blood-design.md) |
 | 0.2: also MCP servers | Planned | Planned |
 
 The [specification](SPEC.md#versions) has the rules.

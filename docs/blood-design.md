@@ -132,16 +132,17 @@ After PR 5, we tag `blood/v0.1.0`.
 
 | What | How we count it |
 | --- | --- |
-| Failed builds | Commands that build, check or test, where the compiler refused the code. From the session logs, with one script for both languages |
+| Failed builds | Commands that build, check or test, where the compiler refused the code. From the session logs, with [one script](../scripts/count-builds.py) for both languages |
 | Time and tokens | As in [PR 0](process/00-setup.md#time-and-tokens) |
 | Size | Lines of code without tests, size of the program and the image, peak memory |
 
-The numbers for Rust already exist in the logs. They are preliminary, because we assigned them to a PR by time:
+The numbers for Rust already exist in the logs. They are approximate: the script
+assigns commands to a PR by time, and it can't see errors that went to a log file or came from the background:
 
 | | PR 1 | PR 2 | PR 3 | PR 4 | PR 5 |
 | --- | --- | --- | --- | --- | --- |
-| Commands that build or test | 16 | 16 | 27 | 29 | 14 |
-| Refused by the compiler | 4 | 1 | 0 | 3 | 0 |
+| Commands that build or test | 16 | 14 | 23 | 26 | 8 |
+| Refused by the compiler | 2 | 1 | 0 | 1 | 0 |
 
 **This comparison isn't fair, and we say so next to the numbers:**
 
