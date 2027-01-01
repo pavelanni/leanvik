@@ -98,12 +98,15 @@ priv fn skills.read(folder: str, name: std.path.OsPath, shown: str) -> skills.Sk
 /// numbers in errors are right.
 pub fn skills.header(text: str) -> Option<str> {
     // Some editors on Windows put this invisible character at the start.
-    let rest = if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }
+    let start: u64 = 0
+    while text[start..text.len()].starts_with("\u{feff}") { start += 3 }
+    let rest = text[start..text.len()].clone()
     let end: u64 = 0
     while end < rest.len() {
         let bytes = std.bytes.of_str(rest)
         let line_end = std.num.min(std.bytes.find_byte(bytes, end, rest.len(), '\n') + 1, rest.len())
-        let separator = std.text.trim_end(rest[end..line_end]) == SEPARATOR
+        let line = rest[end..line_end]
+        let separator = line.starts_with(SEPARATOR) && is_blank(line[SEPARATOR.len()..line.len()])
         if end == 0 && !separator { return .None }
         if end > 0 && separator { return .Some(rest[0..end].clone()) }
         end = line_end

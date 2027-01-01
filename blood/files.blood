@@ -215,9 +215,25 @@ pub fn files.resolve(workspace: str, skills: Option<str>, path: str) -> str need
     resolved
 }
 
-/// Compares whole names, so "/work2" isn't inside "/work".
-pub fn files.is_inside(path: str, folder: str) -> bool {
-    path == folder || folder == "/" || path.starts_with("$folder/")
+/// Whether a path without links is this folder, or inside of it. Compares whole names, so "/work2" isn't inside "/work".
+/// On macOS, a folder can have more than one spelling, such as "Work" and "work". So this also compares the identity of
+/// each folder above the path.
+pub fn files.is_inside(path: str, folder: str) -> bool needs { std.sys.Fs } {
+    if path == folder || folder == "/" || path.starts_with("$folder/") { return true }
+    let wanted = std.sys.Fs.lstat(folder) catch { std.sys.IoError { .. } => return false }
+    let current = path.clone()
+    while current != "/" && !current.is_empty() {
+        let same = try {
+            let stat = std.sys.Fs.lstat(current)?
+            stat.inode == wanted.inode && stat.inode_hi == wanted.inode_hi && stat.dev == wanted.dev
+        } catch {
+            // A new file, or a new folder.
+            std.sys.IoError { .. } => false
+        }
+        if same { return true }
+        current = std.path.parent(current) ?? "/"
+    }
+    false
 }
 
 priv fn in_path(path: str, kind: std.sys.IoKind) -> Problem { Problem { text: "$path: $kind" } }

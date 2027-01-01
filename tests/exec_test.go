@@ -432,3 +432,77 @@ func TestR12_SignalStopsBlockedAgent(t *testing.T) {
 		})
 	}
 }
+
+// fullPipe returns the end for writing of a pipe that is already full, so the next byte has to wait.
+func fullPipe(t *testing.T) *os.File {
+	t.Helper()
+	var ends [2]int
+	if err := syscall.Pipe(ends[:]); err != nil {
+		t.Fatal(err)
+	}
+	syscall.CloseOnExec(ends[0])
+	syscall.CloseOnExec(ends[1])
+	t.Cleanup(func() { _ = syscall.Close(ends[0]) })
+	if err := syscall.SetNonblock(ends[1], true); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	for err == nil || err == syscall.EINTR {
+		_, err = syscall.Write(ends[1], []byte{'x'})
+	}
+	if err != syscall.EAGAIN {
+		t.Fatal(err)
+	}
+	if err := syscall.SetNonblock(ends[1], false); err != nil {
+		t.Fatal(err)
+	}
+	return os.NewFile(uintptr(ends[1]), "full pipe")
+}
+
+// Nobody reads stderr, so the agent can't print its last lines. It must still end.
+func TestR12_SignalWithFullStderr(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]reply{
+		"during a request": {delay: 30 * time.Second},
+		"after the answer": textReply("42"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMockModel(t, answer)
+			ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, agentBin, "--config", writeConfig(t, m.config("")), "question")
+			cmd.Env = cleanEnv()
+			stderr := fullPipe(t)
+			defer func() { _ = stderr.Close() }()
+			cmd.Stderr = stderr
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if name == "after the answer" {
+				if _, err := stdout.Read(make([]byte, 1)); err != nil {
+					t.Error(err)
+				}
+			}
+			for m.count() == 0 && ctx.Err() == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(200 * time.Millisecond) // Until the agent waits for the model or for stderr.
+			sent := time.Now()
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Error(err)
+			}
+			_ = cmd.Wait()
+			if code := cmd.ProcessState.ExitCode(); code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if d := time.Since(sent); d > 4*time.Second {
+				t.Errorf("the agent took %v to stop, want less than 4s", d)
+			}
+		})
+	}
+}

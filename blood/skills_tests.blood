@@ -16,6 +16,8 @@ test "skills: the header is between two lines with hyphens" {
     assert (skills.header("---\nname: x\n---\nText") ?? "") == "---\nname: x\n"
     assert (skills.header("\u{feff}--- \r\nname: x\r\n---\r\n") ?? "") == "--- \r\nname: x\r\n"
     assert (skills.header("---\n---") ?? "") == "---\n"
+    // As in Rust: more than one byte order mark, and other kinds of spaces.
+    assert (skills.header("\u{feff}\u{feff}---\nname: x\n---\u{a0}\n") ?? "") == "---\nname: x\n"
     for text in ["", "# Title\n---\n---\n", "---\nname: x\n", "----\n---\n"] { assert skills.header(text) is .None }
 }
 

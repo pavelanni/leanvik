@@ -47,8 +47,8 @@ Both reviews of the trial found a place that waited without looking for signals.
 1. The main thread reads the settings, the key and the environment, because a task in Blood can't read them.
 2. It starts to watch for signals, and only then starts the task. On Linux, the order matters.
 3. It sleeps until a signal comes or the task ends. After a signal, it cancels the task.
-4. If the task doesn't end within one second, for example because nobody reads the answer, the main thread prints the
-   last lines, if it can, and ends the program.
+4. The task prints the last lines too, because nobody may be reading them. After a signal, the main thread gives it one
+   second to end. Then it starts another task for the last lines, and ends the program, also if they can't be printed.
 
 **One file, `wait.blood`, has all functions that wait.** Each one can be cancelled, except a wait of 1 millisecond while
 `exec` stops programs. `make blood-lint` fails if another file calls one of Blood's own waiting functions. This rule has
@@ -161,5 +161,5 @@ assigns commands to a PR by time, and it can't see errors that went to a log fil
   ignore it too. In Rust, they don't. The agent itself stops in both.
 - **Proxy settings** such as `HTTPS_PROXY` work in Rust. We haven't checked them in Blood.
 - **Unusual headers of skills:** the two YAML parsers differ in details. For example, a skill with the name `007` is `7`
-  in Rust and `007` in Blood, and Blood refuses control characters. Normal headers give the same result.
+  in Rust and `007` in Blood, and `True` is `true` in Rust. Blood refuses control characters. Normal headers give the same result.
 - **Aliases in YAML:** Blood's parser accepts them even with a limit of 0, so our code has to look for them itself (R21).

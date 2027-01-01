@@ -63,9 +63,8 @@ priv fn run(prepared: Prepared, signals: std.sys.SignalWatcher) -> u8
             for text in prepared.warnings { output.warning(text) }
             agent.run(prepared.settings, prepared.offered, prepared.key, prepared.task, progress)
         },
-        { text => print_end(.Some(text.clone()), progress, started) },
+        { error => print_end(error, progress, started) },
     ) catch { std.sys.IoError { kind, .. } => return cannot_watch(kind) }
-    print_end(error, progress, started)
     if error.is_some() { EXIT_FAILED } else { 0 }
 }
 
