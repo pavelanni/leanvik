@@ -51,6 +51,8 @@ pub fn exec.run(workspace: str, command: str, env: Vec<str>, seconds: u64, max: 
     // What the command wrote just before its end is still in the pipe.
     let end = std.sys.Clock.now() + DRAIN_NS
     while open && std.sys.Clock.now() < end { open = read_output(mut child, mut kept)? }
+    // A signal can also come during the last wait.
+    wait.check()?
     into_result(kept, marker)
 }
 

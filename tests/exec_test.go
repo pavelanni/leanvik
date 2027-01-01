@@ -168,7 +168,8 @@ func TestR09_ExecCutsLargeOutput(t *testing.T) {
 // agent, and a program in the background continues it after the shell has ended. One call can still work by
 // chance, so there are 15.
 func TestR07_ExecKeepsLastOutput(t *testing.T) {
-	const pause = "(sleep 0.2; kill -CONT $PPID) >/dev/null 2>&1 & kill -STOP $PPID; "
+	// It continues the agent several times, because on a slow computer, the first time can be before the pause.
+	const pause = "(for i in 1 2 3 4 5 6 7 8 9; do sleep 0.2; kill -CONT $PPID; done) >/dev/null 2>&1 & kill -STOP $PPID; "
 	for name, tt := range map[string]struct{ command, want string }{
 		"one line": {"echo hi", "hi\n"},
 		// Still fits into the pipe, but the agent may need several reads for it.

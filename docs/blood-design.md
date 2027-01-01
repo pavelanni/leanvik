@@ -50,9 +50,10 @@ Both reviews of the trial found a place that waited without looking for signals.
 4. If the task doesn't end within one second, for example because nobody reads the answer, the main thread prints the
    last lines, if it can, and ends the program.
 
-**One file, `wait.blood`, has all functions that wait.** Each one can be cancelled. `make lint` fails if another file
-calls one of Blood's own waiting functions. This rule has a reason: `std.time.sleep` ignores a cancelled task, and only
-`std.tasks.sleep` ends. In our experiment, the first one slept on for its full 20 seconds.
+**One file, `wait.blood`, has all functions that wait.** Each one can be cancelled, except a wait of 1 millisecond while
+`exec` stops programs. `make blood-lint` fails if another file calls one of Blood's own waiting functions. This rule has
+a reason: `std.time.sleep` ignores a cancelled task, and only `std.tasks.sleep` ends. In our experiment, the first one
+slept on for its full 20 seconds.
 
 While a command runs, `exec` still looks for a cancelled task every 50 milliseconds. Nothing runs between two steps.
 

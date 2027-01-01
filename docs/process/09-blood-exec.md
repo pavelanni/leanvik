@@ -1,7 +1,8 @@
 # Blood PR 3: `exec`
 
 This page covers one session: the third part of the Blood version. The model can now run shell commands, like in
-[PR 3 in Rust](03-exec.md). No command can block the agent, fill its memory or see the API key.
+[PR 3 in Rust](03-exec.md). No command can block the agent or fill its memory, and the API key
+isn't in the environment of the commands.
 
 ## Prompt
 
