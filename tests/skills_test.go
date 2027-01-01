@@ -158,6 +158,8 @@ func TestR21_InvalidSkills(t *testing.T) {
 			createFile(t, outside, "---\nname: bad\ndescription: Bad.\n---\n")
 			createLink(t, outside, path)
 		}, "outside"},
+		"link to nothing":  {func(t *testing.T, path string) { createLink(t, "/missing/SKILL.md", path) }, "No such file"},
+		"link to a device": {func(t *testing.T, path string) { createLink(t, "/dev/null", path) }, "not a regular file"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			skills := t.TempDir()
@@ -338,5 +340,33 @@ func TestR15_SkillsStayInside(t *testing.T) {
 		full := skills + "/" + path
 		text := readFile(t, fmt.Sprintf("skills_dir = %q\n", skills), t.TempDir(), map[string]any{"path": full})
 		wantFailedCall(t, text, "outside")
+	}
+}
+
+// On macOS, "skills" and "Skills" are usually the same folder, and so are two forms of an accented letter.
+func TestR15_OtherSpellingOfSkillsFolder(t *testing.T) {
+	for folder, other := range map[string]string{"Skills": "skills", "caf\u00e9": "cafe\u0301"} {
+		t.Run(folder, func(t *testing.T) {
+			dir := realPath(t, t.TempDir())
+			createFolder(t, filepath.Join(dir, folder))
+			if _, err := os.Stat(filepath.Join(dir, other)); err != nil {
+				t.Skip("these are two different names on this file system")
+			}
+			skills := filepath.Join(dir, folder)
+			createSkill(t, skills, "report", "name: report\ndescription: Writes reports.")
+			top := fmt.Sprintf("skills_dir = %q\n", skills)
+
+			m := newMockModel(t, toolReply(write("a", other+"/report/SKILL.md", "x"), write("b", other+"/new", "x")), textReply("done"))
+			wantAnswer(t, runWithConfig(t, top+workspaceConfig(m, dir, "read_file", "write_file")), "done\n")
+			for _, r := range toolResults(t, m.request(t, 1)) {
+				wantFailedCall(t, r.text, "skills folder")
+			}
+			wantNoFile(t, filepath.Join(skills, "new"))
+
+			text := readFile(t, top, t.TempDir(), map[string]any{"path": filepath.Join(dir, other, "report", "SKILL.md")})
+			if !strings.Contains(text, "The instructions.") {
+				t.Errorf("result = %q, want the text of the skill", text)
+			}
+		})
 	}
 }

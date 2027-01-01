@@ -20,10 +20,8 @@ pub struct config.Config {
 /// The table `[model]`.
 pub struct config.Model { pub base_url: str, pub name: str, pub timeout_seconds: u64, pub max_retries: u64 }
 
-/// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last one
-/// removes this list. The other keys of the model aren't here, because this version stops before it needs
-/// a model.
-priv const NOT_SUPPORTED_YET: [str; 3] = ["mcp", "mcp_timeout_seconds", "skills_dir"]
+/// Settings of parts that don't exist yet.
+priv const NOT_SUPPORTED_YET: [str; 2] = ["mcp", "mcp_timeout_seconds"]
 
 /// The smallest limit for results. The markers at the end of a result need some of it.
 priv const MIN_RESULT_BYTES: u64 = 256
@@ -52,10 +50,6 @@ priv fn config.read(path: std.path.OsPath) -> config.Config needs { std.sys.Fs }
 priv fn config.check_supported(text: str, settings: config.Config) fails { Problem } {
     for key in NOT_SUPPORTED_YET {
         if config.line_of(text, key.split(".")) is .Some(_) { fail Problem { text: "$key isn't supported yet" } }
-    }
-    // This version never retries, so it can only accept the value that asks for this.
-    if config.line_of(text, ["model", "max_retries"]) is .Some(_) && settings.model.max_retries > 0 {
-        fail Problem { text: "model.max_retries isn't supported yet, except for 0" }
     }
 }
 

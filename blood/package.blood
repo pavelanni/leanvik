@@ -13,6 +13,7 @@ Package {
         // Contains C code: AWS-LC, downloaded as a compiled archive with a pinned checksum.
         Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "toml", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
     ]
     // What the packages of `http` may use.
     grants: [

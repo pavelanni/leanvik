@@ -7,6 +7,10 @@ priv const MAX_ERROR_CHARS: u64 = 1000
 priv const MIN_SECRET_BYTES: u64 = 8
 /// The longest time for the connection alone.
 priv const CONNECT_MS: u64 = 10_000
+/// The longest wait before a new attempt, if the server doesn't ask for a longer one.
+priv const MAX_WAIT: u64 = 30
+/// The longest wait that a server can ask for.
+priv const MAX_RETRY_AFTER: u64 = 120
 /// The fields that servers use for the model's reasoning. There is no standard. The last one is a list, and some
 /// models check it.
 priv const REASONING_FIELDS: [str; 3] = ["reasoning_content", "reasoning", "reasoning_details"]
@@ -16,6 +20,7 @@ pub struct model.Client {
     pub url: str,
     pub name: str,
     pub timeout_ms: u64,
+    pub max_retries: u64,
     pub key: Option<str>,
 }
 
@@ -52,6 +57,7 @@ pub fn model.client(settings: config.Model, key: Option<str>) -> model.Client {
         name: settings.name.clone(),
         // A very large limit must not overflow here or inside the HTTP client, which adds it to the time in nanoseconds.
         timeout_ms: std.num.min(std.u64.saturating_mul(settings.timeout_seconds, 1000), 1_000_000_000_000),
+        max_retries: settings.max_retries,
         key: key.clone(),
     }
 }
@@ -62,20 +68,81 @@ pub fn model.http_settings() -> http.ClientReactorConfig {
     http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
 }
 
+/// Why a request failed. `Temporary`: the same request can work later. `Permanent`: it would fail again, or repeating it
+/// could cost too much.
+pub enum model.Failure { Temporary { text: str, retry_after: Option<u64> }, Permanent { text: str } }
+
 /// Sends all messages and the definitions of the tools, and returns the model's answer. Both are JSON objects as text.
+/// Repeats the request after a temporary failure.
 pub fn model.ask(client: model.Client, messages: Vec<str>, definitions: Vec<str>) -> model.Answer
-    needs { http.Client }
+    needs { http.Client, std.sys.Stdio, std.tasks.Tasks }
     fails { Problem, Stopped }
 {
-    try { model.request(client, messages, definitions)? } catch {
-        Problem { text } => fail Problem { text: model.clean("model server: $text", client.key) }
-        Stopped {} => fail Stopped {}
+    loop (retry: u64 = 0) {
+        let (text, retry_after) = try { return model.request(client, messages, definitions)? } catch {
+            model.Failure.Temporary { text, retry_after } => (text, retry_after)
+            model.Failure.Permanent { text } => fail Problem { text: model.clean("model server: $text", client.key) }
+            Stopped {} => fail Stopped {}
+        }
+        let message = model.clean("model server: $text", client.key)
+        if retry >= client.max_retries { fail Problem { text: message } }
+        let .Some(seconds) = model.retry_seconds(retry, retry_after) else {
+            let asks = "it asks to wait longer than $MAX_RETRY_AFTER seconds"
+            fail Problem { text: model.clean("model server: $asks: $text", client.key) }
+        }
+        let unit = if seconds == 1 { "second" } else { "seconds" }
+        output.warning("$message: trying again in $seconds $unit")
+        wait.pause(seconds)?
+        continue(retry + 1)
     }
+}
+
+/// Seconds to wait before a new attempt: twice as long each time, and at least as long as the server asks for. `retry`
+/// starts at 0. None means that the server asks for too much.
+pub fn model.retry_seconds(retry: u64, retry_after: Option<u64>) -> Option<u64> {
+    let asked = retry_after ?? 0
+    if asked > MAX_RETRY_AFTER { return .None }
+    // From the fifth retry on, twice as long would be more than the longest wait.
+    let own = if retry < 5 { 1 << retry } else { MAX_WAIT }
+    .Some(std.num.max(own, asked))
+}
+
+/// Reads the header `Retry-After`, if it is a number of seconds. The other form, a date, is rare.
+priv fn model.retry_after(headers: http.ClientHeaders) -> Option<u64> {
+    let text = std.text.trim(headers.get("Retry-After") ?? "")
+    if text.is_empty() { return .None }
+    for b in std.bytes.of_str(text) { if b < '0' || b > '9' { return .None } }
+    // Only digits, so an error means that the number is too large.
+    .Some(std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => std.u64.MAX })
+}
+
+/// Whether the same request can work later. After a timeout while the model works, it could take just as long again.
+pub fn model.can_retry(kind: http.RequestError) -> bool {
+    match kind {
+        .Timeout { phase } => phase is .Connect
+        .Tls { kind: reason, .. } => match reason {
+            .BadCert | .UnknownCa | .HostnameMismatch | .Expired | .Disabled => false
+            _ => true
+        }
+        .Connect { .. } | .Dns { .. } | .Transport { .. } | .BodyRead { .. } => true
+        _ => false
+    }
+}
+
+/// For failures before the answer is complete.
+priv fn model.failure(error: http.ClientError) -> model.Failure {
+    let text = model.describe(error)
+    let temporary = match error {
+        .Request { kind, .. } => model.can_retry(kind)
+        // The connection broke in the middle of the answer.
+        .Response { kind, .. } => kind is .Malformed { .. }
+    }
+    if temporary { model.Failure.Temporary { text: text, retry_after: .None } } else { model.Failure.Permanent { text: text } }
 }
 
 priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec<str>) -> model.Answer
     needs { http.Client }
-    fails { Problem, Stopped }
+    fails { model.Failure, Stopped }
 {
     let body = "{\"model\":${std.json.encode(client.name)},\"messages\":[${std.text.join(messages, ",")}]"
     // Some servers refuse an empty list.
@@ -91,22 +158,27 @@ priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec
     if client.key is .Some(key) {
         // Not with_bearer, because it refuses a key with a space.
         request = (move request).with_header("Authorization", "Bearer $key") catch {
-            _ => fail Problem { text: "LLM_API_KEY has a character that can't be in a header" }
+            _ => fail model.Failure.Permanent { text: "LLM_API_KEY has a character that can't be in a header" }
         }
     }
     let reply = try { wait.request(request)? } catch {
         Stopped {} => fail Stopped {}
-        http.ClientError.Request { kind, .. } => fail Problem { text: model.describe_kind(kind) }
-        http.ClientError.Response { status, .. } => fail Problem { text: "unexpected status $status" }
+        // Everything else is an http.ClientError.
+        error => fail model.failure(error)
     }
     if reply.status < 200 || reply.status > 299 {
         // The status counts, also if the connection broke before the end of the text.
         let text = if reply.broken is .Some(error) { model.describe(error) } else { model.error_text(reply.body) }
         let status = std.text.trim("${reply.status} ${http.reason(reply.status)}")
-        fail Problem { text: if text.is_empty() { status } else { "$status: $text" } }
+        let message = if text.is_empty() { status } else { "$status: $text" }
+        let hangs = reply.broken is .Some(.Request { kind: .Timeout { .. }, .. })
+        if !hangs && (reply.status == 429 || (reply.status >= 500 && reply.status <= 599)) {
+            fail model.Failure.Temporary { text: message, retry_after: model.retry_after(reply.headers) }
+        }
+        fail model.Failure.Permanent { text: message }
     }
-    if reply.broken is .Some(error) { fail Problem { text: model.describe(error) } }
-    model.parse(reply.body, messages.len())?
+    if reply.broken is .Some(error) { fail model.failure(error) }
+    model.parse(reply.body, messages.len()) catch { Problem { text } => fail model.Failure.Permanent { text: text } }
 }
 
 /// Reads the answer from the body of a response. `messages` is the number of messages so far.
@@ -226,7 +298,11 @@ priv fn model.error_text(body: [u8]) -> str {
 priv fn model.describe(error: http.ClientError) -> str {
     match error {
         .Request { kind, .. } => model.describe_kind(kind)
-        .Response { status, .. } => "unexpected status $status"
+        .Response { status, kind, .. } => match kind {
+            .Malformed { detail } => "connection broken: $detail"
+            .BodyTooLarge { .. } => "the answer is too large"
+            _ => "unexpected status $status"
+        }
     }
 }
 

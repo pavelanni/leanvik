@@ -4,7 +4,7 @@ namespace leanvik
 
 /// How long the task has after a signal to stop in the usual way.
 priv const GRACE_NS: u64 = 1_000_000_000
-/// How long the last lines may take after that.
+/// How long the last lines may take if the task didn't stop in that time.
 priv const REPORT_NS: u64 = 200_000_000
 /// How long we wait for a program before we look for a signal and for the time limit again.
 priv const SLICE_NS: u64 = 50_000_000
@@ -35,14 +35,15 @@ pub fn wait.watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } f
 
 pub fn wait.close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals } { signals.close() ?? () }
 
-/// Runs `work` in a task, while this thread waits for signals. Returns the error if the work failed.
+/// Runs `work` in a task, while this thread waits for signals. Returns the error if the work failed. `report` prints the
+/// last lines. It runs in a task too, because it never ends if stderr is a pipe that nobody reads.
 ///
-/// After the first signal, it cancels the task. The task can't always react, for example while nobody reads our output, or
-/// while the system looks up a name. So after a moment, this ends the program itself, and `report` prints why.
+/// After the first signal, this cancels the task, and ends the program itself. The task can't always react, for example
+/// while nobody reads our output, or while the system looks up a name. Then this waits only a moment for it.
 pub fn wait.with_signals(
     signals: std.sys.SignalWatcher,
     work: () -> Option<str>,
-    report: (str) -> (),
+    report: (Option<str>) -> (),
 ) -> Option<str>
     needs { std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError }
@@ -55,10 +56,13 @@ pub fn wait.with_signals(
     let waker = poller.waker(WAKE_TOKEN)?
     defer std.sys.Waker.release(move waker)
     let done = std.sync.Atomic.new(false)
+    // Whoever sets this first prints the last lines, so that nobody prints them twice.
+    let reported = std.sync.Atomic.new(false)
     scope {
         let token = std.tasks.scope_token()
         let running = fork {
             let error = work()
+            if !std.tasks.scope_cancelled() && !reported.swap(true, .AcqRel) { report(error) }
             done.store(true, .Release)
             waker.wake()
             error
@@ -70,7 +74,11 @@ pub fn wait.with_signals(
             let left: Option<u64> = .None
             if stopped_by is .Some(name) {
                 let now = std.sys.Clock.now()
-                if now >= deadline { give_up(mut poller, waker, name, report) }
+                if now >= deadline {
+                    // The task already tries to print them, and nobody reads them.
+                    if reported.swap(true, .AcqRel) { std.sys.Process.exit(EXIT_FAILED) }
+                    finish(mut poller, waker, .Some("stopped by $name"), report, REPORT_NS)
+                }
                 left = .Some(std.u64.saturating_sub(deadline, now))
             }
             let _woken: Option<u64> = try std.sys.Poll.wait(mut poller, mut events, left)
@@ -86,34 +94,40 @@ pub fn wait.with_signals(
             }
         }
         let error = std.tasks.Task.join_ok(move running)
-        // Without an error, the whole answer was printed in spite of the signal, so the task is done.
-        if error.is_some() {
-            if stopped_by is .Some(name) { return .Some("stopped by $name") }
+        if stopped_by is .Some(name) && !reported.swap(true, .AcqRel) {
+            // Without an error, the whole answer was printed in spite of the signal, so the task is done.
+            let last: Option<str> = if error.is_some() { .Some("stopped by $name") } else { .None }
+            finish(mut poller, waker, last, report, GRACE_NS)
         }
         error
     }
 }
 
-/// Prints the last lines and ends the program. Printing happens in a task, because it never ends if stderr is a pipe that
-/// nobody reads.
-priv fn give_up(mut poller: std.sys.Poller, waker: std.sys.Waker, signal: str, report: (str) -> ())
+/// Prints the last lines after a signal, and ends the program, at the latest after `limit`.
+priv fn finish(
+    mut poller: std.sys.Poller,
+    waker: std.sys.Waker,
+    error: Option<str>,
+    report: (Option<str>) -> (),
+    limit: u64,
+)
     needs { std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks }
 {
     let printed = std.sync.Atomic.new(false)
     scope {
         let printing = fork {
-            report("stopped by $signal")
+            report(error)
             printed.store(true, .Release)
             waker.wake()
         }
-        let deadline = std.sys.Clock.now() + REPORT_NS
+        let deadline = std.sys.Clock.now() + limit
         let events: Vec<std.sys.PollEvent> = []
         while !printed.load(.Acquire) {
             let now = std.sys.Clock.now()
             if now >= deadline { break }
             let _woken: Option<u64> = try std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now))
         }
-        std.sys.Process.exit(EXIT_FAILED)
+        std.sys.Process.exit(if error.is_some() { EXIT_FAILED } else { 0 })
         std.tasks.Task.join_ok(move printing)
     }
 }
@@ -151,6 +165,11 @@ pub fn wait.request(request: http.ClientRequest) -> wait.Reply
     http.Client.close_body_quiet(move handle)
     wait.check()?
     wait.Reply { status: status, headers: headers, body: body, broken: broken }
+}
+
+/// Waits before a new attempt.
+pub fn wait.pause(seconds: u64) needs { std.tasks.Tasks } fails { Stopped } {
+    std.tasks.sleep(std.time.seconds(seconds.to_i64())) catch { _ => fail Stopped {} }
 }
 
 /// What came from a program in one slice of time.

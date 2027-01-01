@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -428,6 +429,120 @@ func TestR12_SignalStopsBlockedAgent(t *testing.T) {
 			}
 			if d := time.Since(sent); d > 4*time.Second {
 				t.Errorf("the agent took %v to stop, want less than 4s", d)
+			}
+		})
+	}
+}
+
+// fullPipe returns both ends of a pipe that is already full, so the next byte has to wait.
+func fullPipe(t *testing.T) (reader, writer *os.File) {
+	t.Helper()
+	var ends [2]int
+	if err := syscall.Pipe(ends[:]); err != nil {
+		t.Fatal(err)
+	}
+	syscall.CloseOnExec(ends[0])
+	syscall.CloseOnExec(ends[1])
+	reader, writer = os.NewFile(uintptr(ends[0]), "reader"), os.NewFile(uintptr(ends[1]), "writer")
+	t.Cleanup(func() { _, _ = reader.Close(), writer.Close() })
+	if err := syscall.SetNonblock(ends[1], true); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	for err == nil || err == syscall.EINTR {
+		_, err = syscall.Write(ends[1], []byte{'x'})
+	}
+	if err != syscall.EAGAIN {
+		t.Fatal(err)
+	}
+	if err := syscall.SetNonblock(ends[1], false); err != nil {
+		t.Fatal(err)
+	}
+	return reader, writer
+}
+
+// Nobody reads stderr, so the agent can't print its last lines. It must still end.
+func TestR12_SignalWithFullStderr(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]reply{
+		"during a request": {delay: 30 * time.Second},
+		"after the answer": textReply("42"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMockModel(t, answer)
+			ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, agentBin, "--config", writeConfig(t, m.config("")), "question")
+			cmd.Env = cleanEnv()
+			_, cmd.Stderr = fullPipe(t)
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if name == "after the answer" {
+				if _, err := stdout.Read(make([]byte, 1)); err != nil {
+					t.Error(err)
+				}
+			}
+			for m.count() == 0 && ctx.Err() == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(200 * time.Millisecond) // Until the agent waits for the model or for stderr.
+			sent := time.Now()
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Error(err)
+			}
+			_ = cmd.Wait()
+			if code := cmd.ProcessState.ExitCode(); code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if d := time.Since(sent); d > 4*time.Second {
+				t.Errorf("the agent took %v to stop, want less than 4s", d)
+			}
+		})
+	}
+}
+
+// Somebody reads stderr again just when the agent gives up. It must not print its last lines twice.
+func TestR12_SignalWithLateReader(t *testing.T) {
+	t.Parallel()
+	for _, wait := range []time.Duration{900, 1000, 1050, 1100, 1150} {
+		t.Run(fmt.Sprint(int(wait)), func(t *testing.T) {
+			t.Parallel()
+			m := newMockModel(t, textReply("42"))
+			ctx, cancel := context.WithTimeout(t.Context(), agentTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, agentBin, "--config", writeConfig(t, m.config("")), "question")
+			cmd.Env = cleanEnv()
+			reader, writer := fullPipe(t)
+			cmd.Stderr = writer
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			_ = writer.Close()
+			if _, err := stdout.Read(make([]byte, 1)); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(200 * time.Millisecond) // Until the agent waits for stderr.
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(wait * time.Millisecond)
+			text, err := io.ReadAll(reader)
+			if err != nil {
+				t.Error(err)
+			}
+			_ = cmd.Wait()
+			if n := strings.Count(string(text), "total steps="); n > 1 {
+				t.Errorf("stderr = %q, want at most one total line", strings.TrimLeft(string(text), "x"))
 			}
 		})
 	}

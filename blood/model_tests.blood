@@ -23,3 +23,42 @@ test "model: an error about a wrong answer shows only the wrong value" {
     assert wrong_format("choices", std.json.Value.parse("\"busy\"")?, "a list").text ==
         "the answer has the wrong format: choices must be a list, not \"busy\""
 }
+
+test "model: waits twice as long each time, and as long as the server asks" {
+    let waits: Vec<(u64, u64)> = [(0, 1), (1, 2), (2, 4), (3, 8), (4, 16), (5, 30), (4_294_967_295, 30)]
+    for (retry, seconds) in waits {
+        assert model.retry_seconds(retry, .None) == .Some(seconds)
+    }
+    assert model.retry_seconds(0, .Some(3)) == .Some(3)
+    assert model.retry_seconds(4, .Some(3)) == .Some(16)
+    assert model.retry_seconds(0, .Some(120)) == .Some(120)
+    assert model.retry_seconds(0, .Some(121)) is .None
+}
+
+test "model: only some failures are temporary" {
+    for kind in [
+        http.RequestError.Timeout { phase: .Connect },
+        http.RequestError.Connect { detail: "x" },
+        http.RequestError.Dns { host: "x", detail: "x" },
+        http.RequestError.Transport { detail: "x" },
+        http.RequestError.BodyRead { detail: "x" },
+        http.RequestError.Tls { kind: .Handshake, detail: "x" },
+        http.RequestError.Tls { kind: .Protocol, detail: "x" },
+        http.RequestError.Tls { kind: .Closed, detail: "x" },
+    ] {
+        assert model.can_retry(kind)
+    }
+    for kind in [
+        http.RequestError.Timeout { phase: .Header },
+        http.RequestError.Timeout { phase: .Idle },
+        http.RequestError.Timeout { phase: .Total },
+        http.RequestError.Tls { kind: .BadCert, detail: "x" },
+        http.RequestError.Tls { kind: .UnknownCa, detail: "x" },
+        http.RequestError.Tls { kind: .HostnameMismatch, detail: "x" },
+        http.RequestError.Tls { kind: .Expired, detail: "x" },
+        http.RequestError.Tls { kind: .Disabled, detail: "x" },
+        http.RequestError.Insecure,
+    ] {
+        assert !model.can_retry(kind)
+    }
+}
