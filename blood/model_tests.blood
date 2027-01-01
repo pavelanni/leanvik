@@ -1,0 +1,17 @@
+namespace leanvik
+
+test "model: the key is hidden in every form" {
+    let key = r#"a/b"c\d"#
+    for text in [
+        r#"a/b"c\d"#,
+        r#"a\/b\"c\\d"#,
+        r"\u0061\u002F\u0062\u0022\u0063\u005c\u0064",
+    ] {
+        assert model.hide("é $text é", key) == "é [key] é"
+    }
+    // The only control character that a header can have.
+    assert model.hide(r"a\tb a\u0009b", "a\tb") == "[key] [key]"
+    for text in ["a/b", r"a\u002", r"a\u00é", "\\", "é"] {
+        assert model.hide(text, key) == text
+    }
+}

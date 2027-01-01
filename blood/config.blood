@@ -23,10 +23,7 @@ pub struct config.Model { pub base_url: str, pub name: str, pub timeout_seconds:
 /// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last one
 /// removes this list. The other keys of the model aren't here, because this version stops before it needs
 /// a model.
-priv const NOT_SUPPORTED_YET: [str; 9] = [
-    "mcp", "mcp_timeout_seconds", "allowed_tools", "workspace", "skills_dir", "max_steps", "exec_timeout_seconds",
-    "max_result_bytes", "model.max_retries",
-]
+priv const NOT_SUPPORTED_YET: [str; 4] = ["mcp", "mcp_timeout_seconds", "skills_dir", "exec_timeout_seconds"]
 
 /// The smallest limit for results. The markers at the end of a result need some of it.
 priv const MIN_RESULT_BYTES: u64 = 256
@@ -47,15 +44,20 @@ priv fn config.read(path: std.path.OsPath) -> config.Config needs { std.sys.Fs }
     config.check_folder("workspace", settings.workspace)?
     if settings.skills_dir is .Some(dir) { config.check_folder("skills_dir", dir)? }
     // Last, so that a wrong value is reported as wrong, and not as unsupported.
-    config.check_supported(text)?
+    config.check_supported(text, settings)?
     settings
 }
 
 /// Refuses settings that this version would have to ignore.
-priv fn config.check_supported(text: str) fails { Problem } {
+priv fn config.check_supported(text: str, settings: config.Config) fails { Problem } {
     for key in NOT_SUPPORTED_YET {
         if config.line_of(text, key.split(".")) is .Some(_) { fail Problem { text: "$key isn't supported yet" } }
     }
+    // This version never retries, so it can only accept the value that asks for this.
+    if config.line_of(text, ["model", "max_retries"]) is .Some(_) && settings.model.max_retries > 0 {
+        fail Problem { text: "model.max_retries isn't supported yet, except for 0" }
+    }
+    if settings.allowed_tools.contains("exec") { fail Problem { text: "allowed_tools: exec isn't supported yet" } }
 }
 
 /// The error doesn't have the path, because it is a value from the file.

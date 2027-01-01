@@ -1,0 +1,305 @@
+/// Requests to the model server, with the OpenAI-compatible API for chat completions.
+namespace leanvik
+
+/// How many characters of an error from the server we show.
+priv const MAX_ERROR_CHARS: u64 = 1000
+/// A shorter key is a dummy for a local server, such as "x". Hiding it would make errors unreadable.
+priv const MIN_SECRET_BYTES: u64 = 8
+/// The longest time for the connection alone.
+priv const CONNECT_MS: u64 = 10_000
+/// The fields that servers use for the model's reasoning. There is no standard. The last one is a list, and some
+/// models check it.
+priv const REASONING_FIELDS: [str; 3] = ["reasoning_content", "reasoning", "reasoning_details"]
+
+/// The connection to one model.
+pub struct model.Client {
+    pub url: str,
+    pub name: str,
+    pub timeout_ms: u64,
+    pub key: Option<str>,
+}
+
+/// A tool call, complete enough to send it back in the history.
+pub struct model.ToolCall {
+    pub id: str,
+    pub name: str,
+    /// JSON as text. The model writes it, so it can be broken.
+    pub arguments: str,
+}
+
+/// Why an answer ended. `CutOff`: the model reached its output limit. `Filtered`: the server stopped the answer because
+/// of its content.
+@derive(Copy)
+pub enum model.Finish { Complete, CutOff, Filtered }
+
+/// What the model answered.
+pub struct model.Answer {
+    pub content: Option<str>,
+    pub tool_calls: Vec<model.ToolCall>,
+    /// What the server returned about the model's reasoning, as JSON members that start with a comma.
+    pub reasoning: str,
+    pub finish: model.Finish,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+pub fn model.client(settings: config.Model, key: Option<str>) -> model.Client {
+    let base = std.text.trim(settings.base_url)
+    let end = base.len()
+    while end > 0 && base.byte(end - 1) == '/' { end -= 1 }
+    model.Client {
+        url: "${base[0..end]}/chat/completions",
+        name: settings.name.clone(),
+        // A very large limit must not overflow here or inside the HTTP client, which adds it to the time in nanoseconds.
+        timeout_ms: std.num.min(std.u64.saturating_mul(settings.timeout_seconds, 1000), 1_000_000_000_000),
+        key: key.clone(),
+    }
+}
+
+/// Only what the HTTP client refuses without our permission: `http://` and private addresses. Most model servers in a
+/// private network need both.
+pub fn model.http_settings() -> http.ClientReactorConfig {
+    http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+}
+
+/// Sends all messages and the definitions of the tools, and returns the model's answer. Both are JSON objects as text.
+pub fn model.ask(client: model.Client, messages: Vec<str>, definitions: Vec<str>) -> model.Answer
+    needs { http.Client }
+    fails { Problem, Stopped }
+{
+    try { model.request(client, messages, definitions)? } catch {
+        Problem { text } => fail Problem { text: model.clean("model server: $text", client.key) }
+        Stopped {} => fail Stopped {}
+    }
+}
+
+priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec<str>) -> model.Answer
+    needs { http.Client }
+    fails { Problem, Stopped }
+{
+    let body = "{\"model\":${std.json.encode(client.name)},\"messages\":[${std.text.join(messages, ",")}]"
+    // Some servers refuse an empty list.
+    if !definitions.is_empty() { body.push(",\"tools\":[${std.text.join(definitions, ",")}]") }
+    body.push("}")
+    let request = http.ClientRequest.post(client.url).with_json_body(body).with_timeout(http.ClientTimeout {
+        // Shorter than the limit for the whole request, or else that one would come first.
+        connect_ms: std.num.min(CONNECT_MS, client.timeout_ms / 2),
+        headers_ms: client.timeout_ms,
+        total_ms: client.timeout_ms,
+        idle_ms: 0,
+    })
+    if client.key is .Some(key) {
+        request = (move request).with_bearer(key) catch {
+            _ => fail Problem { text: "LLM_API_KEY has a character that can't be in a header" }
+        }
+    }
+    let reply = try { wait.request(request)? } catch {
+        Stopped {} => fail Stopped {}
+        http.ClientError.Request { kind, .. } => fail Problem { text: model.describe_kind(kind) }
+        http.ClientError.Response { status, .. } => fail Problem { text: "unexpected status $status" }
+    }
+    if reply.status < 200 || reply.status > 299 {
+        // The status counts, also if the connection broke before the end of the text.
+        let text = if reply.broken is .Some(error) { model.describe(error) } else { model.error_text(reply.body) }
+        let status = std.text.trim("${reply.status} ${http.reason(reply.status)}")
+        fail Problem { text: if text.is_empty() { status } else { "$status: $text" } }
+    }
+    if reply.broken is .Some(error) { fail Problem { text: model.describe(error) } }
+    model.parse(reply.body, messages.len())?
+}
+
+/// Reads the answer from the body of a response. `messages` is the number of messages so far.
+priv fn model.parse(body: [u8], messages: u64) -> model.Answer fails { Problem } {
+    let json = std.json.Value.parse_bytes(body) catch {
+        bad => fail Problem { text: "the answer isn't JSON: ${bad.format()}" }
+    }
+    // Some servers send an error with status 200.
+    if json.get_view("error") is .Some(error) {
+        if !error.is_null() { fail Problem { text: model.error_text(body) } }
+    }
+    let .Some(choices) = json.get_view("choices") else { fail wrong_format(json, "no choices") }
+    if !choices.is_array() { fail wrong_format(json, "choices isn't a list") }
+    let .Some(choice) = choices.at_view(0) else { fail wrong_format(json, "no choices") }
+    let .Some(message) = choice.get_view("message") else { fail wrong_format(json, "no message") }
+    if !message.is_object() { fail wrong_format(json, "message isn't an object") }
+
+    let content: Option<str> = .None
+    if message.get_view("content") is .Some(value) {
+        if !value.is_null() {
+            content = value.as_str()
+            if content.is_none() { fail wrong_format(json, "content isn't a string") }
+        }
+    }
+    let reasoning = ""
+    for name in REASONING_FIELDS {
+        if message.get_view(name) is .Some(value) {
+            if !value.is_null() { reasoning.push(",\"$name\":${value.encode()}") }
+        }
+    }
+    let calls: Vec<model.ToolCall> = []
+    // Some servers send null instead of leaving it out.
+    if message.get_view("tool_calls") is .Some(list) {
+        if !list.is_null() && !list.is_array() { fail wrong_format(json, "tool_calls isn't a list") }
+        if list.is_array() {
+            for i in 0..list.len() {
+                // The number of messages grows with each step, so the ID is unique in the task.
+                if list.at_view(i) is .Some(call) { calls.push(model.complete(call, "call_${messages}_$i")) }
+            }
+        }
+    }
+    let finish = match model.text_at(choice, "finish_reason") ?? "" {
+        "length" => model.Finish.CutOff
+        "content_filter" => model.Finish.Filtered
+        _ => model.Finish.Complete
+    }
+    model.Answer {
+        content: content,
+        tool_calls: calls,
+        reasoning: reasoning,
+        finish: finish,
+        input_tokens: model.tokens(json, "prompt_tokens"),
+        output_tokens: model.tokens(json, "completion_tokens"),
+    }
+}
+
+/// Shows what the server sent, because otherwise nobody could find out what is wrong. `clean` hides the key in it
+/// and cuts it.
+priv fn wrong_format(json: std.json.Value, problem: str) -> Problem {
+    Problem { text: "the answer has the wrong format: $problem. It starts with: ${json.encode()}" }
+}
+
+/// Fills in what the server left out, so that the model gets an error for its call and the task goes on. `new_id` is for
+/// a call without an ID.
+priv fn model.complete(call: std.json.Value, new_id: str) -> model.ToolCall {
+    let id = model.text_at(call, "id") ?? ""
+    let name = ""
+    let arguments = "{}"
+    if call.get_view("function") is .Some(function) {
+        name = model.text_at(function, "name") ?? ""
+        if function.get_view("arguments") is .Some(value) {
+            // Some servers send the object itself instead of its text.
+            if !value.is_null() { arguments = value.as_str() ?? value.encode() }
+        }
+    }
+    model.ToolCall { id: if id.is_empty() { new_id.clone() } else { id }, name: name, arguments: arguments }
+}
+
+/// A wrong number of tokens must not cost us the answer.
+priv fn model.tokens(json: std.json.Value, name: str) -> u64 {
+    if json.get_view("usage") is .Some(usage) {
+        if usage.get_view(name) is .Some(count) { return count.as_u64() ?? 0 }
+    }
+    0
+}
+
+priv fn model.text_at(value: std.json.Value, name: str) -> Option<str> {
+    if value.get_view(name) is .Some(found) { found.as_str() } else { .None }
+}
+
+/// Finds the message in the body of an error: `error.message` if it is JSON in OpenAI's format, or else the whole body.
+priv fn model.error_text(body: [u8]) -> str {
+    let json = std.json.Value.parse_bytes(body) catch {
+        // Plain text, or HTML from a proxy.
+        std.json.Bad { .. } => return std.text.from_utf8_lossy(body)
+    }
+    if json.get_view("error") is .Some(error) {
+        if model.text_at(error, "message") is .Some(message) { return message }
+    }
+    // Not the original text: it could have the key in an escaped form.
+    json.encode()
+}
+
+/// What went wrong with a request, without the address, because errors never show values from the settings.
+priv fn model.describe(error: http.ClientError) -> str {
+    match error {
+        .Request { kind, .. } => model.describe_kind(kind)
+        .Response { status, .. } => "unexpected status $status"
+    }
+}
+
+priv fn model.describe_kind(kind: http.RequestError) -> str {
+    match kind {
+        .Timeout { phase } => if phase is .Connect { "timed out while connecting" } else { "timed out" }
+        .Connect { detail } => "connection failed: $detail"
+        .Dns { detail, .. } => "connection failed: name lookup: $detail"
+        .Tls { detail, .. } => "connection failed: TLS: $detail"
+        .Transport { detail } => "connection broken: $detail"
+        .BodyRead { detail } => "connection broken: $detail"
+        _ => "the request failed"
+    }
+}
+
+/// Prepares an error for stderr: without the key, and not too long. Some servers repeat the key.
+priv fn model.clean(message: str, key: Option<str>) -> str {
+    let text = message.clone()
+    // Before the cut, which could leave a part of the key.
+    if key is .Some(secret) { if secret.len() >= MIN_SECRET_BYTES { text = model.hide(text, secret) } }
+    first_chars(text, MAX_ERROR_CHARS)
+}
+
+/// Replaces the key, also where it is escaped as in JSON. Each character can be written in several ways, for example `/`,
+/// `\/` or `\u002f`, so we compare one after the other. A key has only ASCII characters, because it has to be in
+/// a header.
+pub fn model.hide(text: str, key: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let secret = std.bytes.of_str(key)
+    let hidden = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < bytes.len() {
+        if after_key(bytes, at, secret) is .Some(after) {
+            hidden.push_str("[key]")
+            at = after
+        } else {
+            hidden.push_byte(bytes[at])
+            at += 1
+        }
+    }
+    (move hidden).into_str_lossy()
+}
+
+/// The position after the key, if the key starts at `start`.
+priv fn after_key(text: [u8], start: u64, key: [u8]) -> Option<u64> {
+    let at = start
+    for c in key {
+        if at + 1 < text.len() && text[at] == '\\' {
+            if text[at + 1] == 'u' && at + 6 <= text.len() && hex(text[at + 2..at + 6]) == .Some(c.to_u64()) {
+                at += 6
+                continue
+            }
+            let short = if c == '\t' { 't' } else { c }
+            if text[at + 1] == short {
+                at += 2
+                continue
+            }
+        }
+        if at >= text.len() || text[at] != c { return .None }
+        at += 1
+    }
+    .Some(at)
+}
+
+priv fn hex(digits: [u8]) -> Option<u64> {
+    let n: u64 = 0
+    for d in digits {
+        let digit = match d {
+            d if d >= '0' && d <= '9' => d - '0'
+            d if d >= 'a' && d <= 'f' => d - 'a' + 10
+            d if d >= 'A' && d <= 'F' => d - 'A' + 10
+            _ => return .None
+        }
+        n = n * 16 + digit.to_u64()
+    }
+    .Some(n)
+}
+
+/// The start of a text, with at most `max` characters.
+pub fn first_chars(text: str, max: u64) -> str {
+    let start = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == max { break }
+        std.text.push_char(mut start, c)
+        count += 1
+    }
+    start
+}

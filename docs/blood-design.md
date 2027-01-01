@@ -1,6 +1,6 @@
 # Design of the Blood version
 
-Status: approach approved on 2026-12-31, nothing built yet.
+Status: approach approved on 2026-12-31. The first two of the five [steps](#steps) are built.
 
 [SPEC.md](../SPEC.md) says what the agent does, and the [design of the Rust version](rust-design.md) has the
 decisions that apply to all languages. This document has only what is different in Blood. The
@@ -121,9 +121,9 @@ The same five steps as in Rust, so that we can compare each one:
 | PR | Adds | Compare with Rust |
 | --- | --- | --- |
 | 1 | Pinned release, CI, command line, settings. Removes the trial | [PR 1](process/01-settings.md), and a part of PR 0 |
-| 2 | Signals, model, loop, `read_file` and `write_file` | [PR 2](process/02-model-loop-files.md) |
+| 2 | Signals, model, loop, cut-off answers, `read_file` and `write_file` | [PR 2](process/02-model-loop-files.md) |
 | 3 | `exec` | [PR 3](process/03-exec.md) |
-| 4 | Retries, cut-off answers, skills | [PR 4](process/04-retries-skills.md) |
+| 4 | Retries, skills | [PR 4](process/04-retries-skills.md) |
 | 5 | Container image and instructions | [PR 5](process/05-image.md) |
 
 After PR 5, we tag `blood/v0.1.0`.

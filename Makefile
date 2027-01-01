@@ -12,11 +12,17 @@ BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
 
 # The shared tests that the Blood version passes already. Each PR adds more, and this list goes away with the
 # last one.
-BLOOD_TESTS := ^(TestHarness_.*|TestCLI_(WrongUsage|ClosedStderr)|TestModel_(InvalidAPIKey|BaseURL)|$\
-TestSettings_(FileErrors|Invalid|KeepsSecretOutOfError|PathWithoutUTF8|CheckedBeforeStdin|EmptyText|$\
-LimitOfZero|Workspace|MCPServers|UnknownTool|NotSupportedYet))$$
+BLOOD_TESTS := ^(TestHarness_.*|TestR02_(ContinuesText|NoText|CutOffToolCalls|TextThenToolCall|CountsAsStep|$\
+HintForLineBreaks)|TestR04_(EmptyEndOfCutOffText|EmptyAnswer)|TestModel_.*|TestR03_(ReturnsReasoning|$\
+LeavesOutNull|CutOffText)|TestCLI_.*|TestWriteFile_.*|TestR15_(WriteStaysInside|LinkInsideWorks|$\
+ReadStaysInside)|TestR14_(SmallFile|OffsetAndLimit|PagesGiveWholeFile|LongLine|LineBreakAtLimit|LargeFile)|$\
+TestReadFile_.*|TestR07_ModelSeesError|TestR05_(RunsAllToolCallsInOrder|SeveralSteps|TextWithToolCall)|$\
+TestR06_(BadArguments|UnusualToolCalls|UnknownTool)|TestR08_(OnlyAllowedTools|NoListNoTools|SeveralTools)|$\
+TestR10_(MaxSteps|AnswerInLastStep|ContextFull)|TestLoop_.*|TestR09_LargeError|TestSettings_.*|$\
+TestR12_SignalStopsBlockedAgent)$$|^TestR12_SignalStopsAgent$$/during_(a_request|an_answer)$$
 
-.PHONY: build lint test check image test-image blood-build blood-lint blood-test blood-test-linux
+.PHONY: build lint test check image test-image blood-build blood-waits blood-lint blood-test \
+	blood-test-linux
 
 # Cargo runs inside rust/, because rust-toolchain.toml has no effect from outside.
 # --locked: fail if Cargo.lock doesn't match Cargo.toml, instead of changing it silently. After
@@ -57,7 +63,13 @@ blood-build:
 	mkdir -p build
 	cd blood && $(BLOOD) build leanvik.main -o "$(BLOOD_BIN)"
 
-blood-lint:
+# After a signal, every wait has to end. So only wait.blood calls the functions of Blood that wait.
+blood-waits:
+	@! grep -nE 'std\.(time|tasks)\.sleep|_within\(|Signals\.|Poll\.|\.wait\(|close_exit\(|http\.Client\.(open|execute|read_body)\b' \
+		$$(ls blood/*.blood | grep -vE '/wait\.blood$$|_tests\.blood$$') \
+		|| { echo "error: only blood/wait.blood may call functions that wait"; exit 1; }
+
+blood-lint: blood-waits
 	cd blood && $(BLOOD) check
 	cd blood && $(BLOOD) lint
 
@@ -67,7 +79,7 @@ blood-test: blood-build
 
 # The image build runs check, lint and the unit tests. Then the shared tests run inside the image, like in
 # test-image. --init removes finished programs, because this image has no init process of its own.
-blood-test-linux:
+blood-test-linux: blood-waits
 	podman build --target build -t $(BLOOD_BUILD_IMAGE) blood
 	mkdir -p build
 	cd tests && CGO_ENABLED=0 GOOS=linux \

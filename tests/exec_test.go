@@ -372,6 +372,14 @@ func TestR12_SignalStopsAgent(t *testing.T) {
 			m := newMockModel(t, slow)
 			signalAgent(t, m.config(""), sig, name, func() bool { return m.count() > 0 })
 		})
+		t.Run(name+" during an answer", func(t *testing.T) {
+			t.Parallel()
+			half := textReply("too late")
+			half.body = half.body[:len(half.body)/2]
+			half.hang = 8 * time.Second
+			m := newMockModel(t, half)
+			signalAgent(t, m.config(""), sig, name, func() bool { return m.halfSent.Load() })
+		})
 	}
 }
 

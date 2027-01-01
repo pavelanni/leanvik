@@ -1,0 +1,117 @@
+/// The messages of one task, and the loop.
+namespace leanvik
+
+/// What the model gets after a cut-off text that ends with a space or a line break.
+priv const CONTINUE: str = "Your answer was cut off at the output limit. Continue exactly where it stopped. Don't repeat anything and don't comment on it."
+/// The same after any other text. Without this hint, models leave out the space or line break between the parts. After a
+/// text that already has one, the hint would give us a second one.
+priv const CONTINUE_NEXT_CHARACTER: str = "Your answer was cut off at the output limit. Continue with the very next character, also if it is a space or a line break. Don't repeat anything and don't comment on it."
+
+/// How the task ended, and what it used.
+pub struct agent.Outcome { pub error: Option<str>, pub steps: u64, pub input_tokens: u64, pub output_tokens: u64 }
+
+/// Works on the task and prints the answer. This runs in a task of its own, because printing can wait too.
+pub fn agent.run(settings: config.Config, offered: tools.Tools, key: Option<str>, task: str) -> agent.Outcome
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+{
+    let outcome = agent.Outcome { error: .None, steps: 0, input_tokens: 0, output_tokens: 0 }
+    let client = model.client(settings.model, key)
+    try {
+        let answer = agent.work(settings, offered, client, task, mut outcome)?
+        wait.check()?
+        if !answer.ends_with("\n") { answer.push("\n") }
+        std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(answer))?
+    } catch {
+        Problem { text } => { outcome.error = .Some(text) }
+        // The main thread knows which signal it was.
+        Stopped {} => { outcome.error = .Some("stopped") }
+        std.sys.IoError { kind, .. } => { outcome.error = .Some("printing the answer: $kind") }
+    }
+    outcome
+}
+
+/// Asks the model, runs its tool calls, adds the results, and repeats until the model has given a complete answer without
+/// a tool call.
+priv fn agent.work(
+    settings: config.Config,
+    offered: tools.Tools,
+    client: model.Client,
+    task: str,
+    mut outcome: agent.Outcome,
+) -> str
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    fails { Problem, Stopped }
+{
+    // Each message as JSON.
+    let messages: Vec<str> = [message("system", settings.system_prompt), message("user", task)]
+    let definitions = tools.definitions(offered)
+    // The parts of a cut-off answer.
+    let text = ""
+
+    while outcome.steps < settings.max_steps {
+        let answer = model.ask(client, messages, definitions)?
+        outcome.steps += 1
+        outcome.input_tokens = std.u64.saturating_add(outcome.input_tokens, answer.input_tokens)
+        outcome.output_tokens = std.u64.saturating_add(outcome.output_tokens, answer.output_tokens)
+
+        if answer.finish is .Filtered {
+            fail Problem { text: "the model's answer was stopped by a content filter" }
+        }
+        let cut_off = answer.finish is .CutOff
+        if !answer.tool_calls.is_empty() {
+            // The text before a tool call isn't a part of the final answer.
+            text = ""
+            messages.push(assistant(answer))
+            for call in answer.tool_calls {
+                messages.push(run_call(offered, call, outcome.steps, cut_off)?)
+            }
+            continue
+        }
+
+        let part = answer.content ?? ""
+        // Also after a cut-off part, because we can't know whether that part was the whole answer.
+        if is_blank(part) {
+            if cut_off { fail Problem { text: "the model reached its output limit without an answer" } }
+            fail Problem { text: "the model's answer is empty" }
+        }
+        text.push(part)
+        if !cut_off { return text }
+        messages.push(assistant(answer))
+        let at_break = part.ends_with(" ") || part.ends_with("\n")
+        messages.push(message("user", if at_break { CONTINUE } else { CONTINUE_NEXT_CHARACTER }))
+    }
+    fail Problem { text: "stopped after ${outcome.steps} steps" }
+}
+
+/// Runs a tool call, prints a line about it, and returns the message with its result. If the answer was cut off, it
+/// doesn't run any call, because the last one could be incomplete, and others could be missing.
+priv fn run_call(offered: tools.Tools, call: model.ToolCall, step: u64, cut_off: bool) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    fails { Stopped }
+{
+    let started = std.sys.Clock.now()
+    let result = if cut_off { tools.cut_off(offered) } else { tools.run(offered, call.name, call.arguments)? }
+    output.tool(step, call.name, std.sys.Clock.now() - started, result)
+    "{\"role\":\"tool\",\"tool_call_id\":${std.json.encode(call.id)},\"content\":${std.json.encode(result.text)}}"
+}
+
+priv fn message(role: str, content: str) -> str { "{\"role\":\"$role\",\"content\":${std.json.encode(content)}}" }
+
+/// The model's answer for the history. Some servers parse the arguments again with each request, and refuse it if they
+/// can't. So broken arguments become an empty object. The error result still has them.
+priv fn assistant(answer: model.Answer) -> str {
+    let content = if answer.content is .Some(text) { std.json.encode(text) } else { "null" }
+    let json = "{\"role\":\"assistant\",\"content\":$content${answer.reasoning}"
+    if !answer.tool_calls.is_empty() {
+        let calls: Vec<str> = []
+        for call in answer.tool_calls {
+            let object: Option<std.json.Value> = try tools.parse_object(call.arguments)
+            let arguments = if object.is_some() { call.arguments.clone() } else { "{}" }
+            let function = "{\"name\":${std.json.encode(call.name)},\"arguments\":${std.json.encode(arguments)}}"
+            calls.push("{\"id\":${std.json.encode(call.id)},\"type\":\"function\",\"function\":$function}")
+        }
+        json.push(",\"tool_calls\":[${std.text.join(calls, ",")}]")
+    }
+    json.push("}")
+    json
+}

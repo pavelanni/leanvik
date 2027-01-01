@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -182,23 +183,32 @@ func TestModel_HidesAPIKeyInError(t *testing.T) {
 // The key can be in an answer of any form, also one that looks successful.
 func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 	const key = "ab/cd-1234567890"
+	const hyphens = "ab-cd-1234567890"
+	var escaped strings.Builder
+	for _, c := range hyphens {
+		fmt.Fprintf(&escaped, `\u%04x`, c)
+	}
 	for name, tt := range map[string]struct {
 		key   string
 		reply reply
 	}{
-		"status 200, wrong type": {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
-		"status 200, only text":  {key, reply{body: `"wrong key ` + key + `"`}},
-		"escaped slash":          {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
-		"quote in the key":       {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "wrong key ab\"cd-1234567890"}`}},
-		"escaped, only text":     {`ab"/d-1234567890`, reply{status: 401, body: `wrong key ab\u0022\u002Fd-1234567890 and ab\"\/d-1234567890`}},
-		"space after the key":    {key + " ", openAIError(401, "wrong key '"+key+"'")},
+		"status 200, wrong type":      {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
+		"status 200, only text":       {key, reply{body: `"wrong key ` + key + `"`}},
+		"escaped slash":               {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
+		"quote in the key":            {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "wrong key ab\"cd-1234567890"}`}},
+		"escaped, only text":          {`ab"/d-1234567890`, reply{status: 401, body: `wrong key ab\u0022\u002Fd-1234567890 and ab\"\/d-1234567890`}},
+		"space after the key":         {key + " ", openAIError(401, "wrong key '"+key+"'")},
+		"escaped letters and hyphens": {hyphens, reply{status: 401, body: `wrong key \u0061b\u002dc\u0064-1234567890`}},
+		"everything escaped":          {hyphens, reply{status: 401, body: "wrong key " + escaped.String()}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)
 			got := runWithKey(t, m.config(""), tt.key)
 			wantTaskError(t, got, "[key]")
-			if strings.Contains(got.stderr, "d-1234567890") {
-				t.Errorf("stderr = %q, want it without the key", got.stderr)
+			for _, part := range []string{"d-1234567890", "1234567890", `\u00`} {
+				if strings.Contains(got.stderr, part) {
+					t.Errorf("stderr = %q, want it without the key", got.stderr)
+				}
 			}
 		})
 	}
