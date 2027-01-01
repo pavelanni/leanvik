@@ -71,7 +71,7 @@ same tests:
 
 | Scope | Rust | Blood |
 | --- | --- | --- |
-| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | `blood/v0.1.0`, [`quay.io/panni/leanvik-blood:0.1.0`](#the-blood-version) |
+| 0.1: tools for commands and files, skills | `rust/v0.1.1`, `quay.io/panni/leanvik-rust:0.1.1` | `blood/v0.1.0`, [`quay.io/panni/leanvik-blood:0.1.0`](#the-blood-version) |
 | 0.2: also MCP servers | Planned | Planned |
 
 The [specification](SPEC.md#versions) has the rules.
@@ -87,8 +87,8 @@ model must support tool calls. You don't need Rust or Go. On a Mac, Podman also 
 ```bash
 git clone https://github.com/pavelanni/leanvik.git
 cd leanvik
-podman pull quay.io/panni/leanvik-rust:0.1.0
-podman tag quay.io/panni/leanvik-rust:0.1.0 leanvik
+podman pull quay.io/panni/leanvik-rust:0.1.1
+podman tag quay.io/panni/leanvik-rust:0.1.1 leanvik
 ```
 
 To build it yourself instead, run `podman build -t leanvik rust`. This takes a few minutes at most.
