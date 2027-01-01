@@ -1,5 +1,4 @@
-# Builds the Blood version and runs its checks. The shared tests run in this image too, see blood-test-linux
-# in the Makefile. The final image comes with a later PR.
+# The first stage builds the Blood version and runs its checks. "make blood-test-linux" needs only this stage.
 FROM registry.access.redhat.com/ubi10/ubi:10.3 AS build
 
 # Blood needs Clang and lld to build, and git to download its own packages.
@@ -28,3 +27,20 @@ COPY package.blood package.lock ./
 RUN blood pkg fetch
 COPY *.blood ./
 RUN blood check && blood lint && blood test && blood build leanvik.main -o /usr/local/bin/leanvik
+
+FROM registry.access.redhat.com/ubi10/ubi-minimal:10.3
+LABEL org.opencontainers.image.title="Leanvik" \
+      org.opencontainers.image.description="A small AI agent for one task. A demo, not a product" \
+      org.opencontainers.image.source="https://github.com/pavelanni/leanvik" \
+      org.opencontainers.image.licenses="Apache-2.0"
+# catatonit is a small init process. It removes finished programs that a command left behind.
+# Group 0 can write to /work, because OpenShift starts containers with a random user in this group.
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 catatonit \
+    && microdnf clean all \
+    && install -d -o 1001 -g 0 -m 775 /work
+COPY --from=build /usr/local/bin/leanvik /usr/local/bin/
+# Otherwise /work is the home folder, and programs leave their own files there.
+ENV HOME=/tmp
+WORKDIR /work
+USER 1001
+ENTRYPOINT ["/usr/libexec/catatonit/catatonit", "--", "leanvik"]
