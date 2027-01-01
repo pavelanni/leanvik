@@ -40,8 +40,8 @@ podman run --rm --userns=keep-id:uid=1001,gid=1001 \
 
 ## With the Blood version
 
-Build the image with `podman build -t leanvik-blood blood`, and write `leanvik-blood` in place of `leanvik` in the
-command. The options, settings and messages with a fixed format are the same.
+[Get the image](../README.md#the-blood-version), and write `leanvik-blood` in place of `leanvik` in the command.
+The options, settings and messages with a fixed format are the same.
 
 - **Use no real secrets with it,** because nobody has audited its TLS. Create a key only for the test, and revoke it
   afterwards.
