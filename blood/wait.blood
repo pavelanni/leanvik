@@ -6,6 +6,8 @@ namespace leanvik
 priv const GRACE_NS: u64 = 1_000_000_000
 /// How long the last lines may take after that.
 priv const REPORT_NS: u64 = 200_000_000
+/// How long we wait for a program before we look for a signal and for the time limit again.
+priv const SLICE_NS: u64 = 50_000_000
 /// How much of a body we read at once.
 priv const CHUNK_BYTES: u64 = 65_536
 
@@ -150,3 +152,32 @@ pub fn wait.request(request: http.ClientRequest) -> wait.Reply
     wait.check()?
     wait.Reply { status: status, headers: headers, body: body, broken: broken }
 }
+
+/// What came from a program in one slice of time.
+@derive(Copy)
+pub enum wait.Read { Data, Nothing, End }
+
+/// Waits at most 50 ms for output of a program, and adds it to `into`.
+pub fn wait.output(mut child: std.sys.IoChild, mut into: std.bytes.Bytes) -> wait.Read fails { Stopped } {
+    wait.check()?
+    let size = child.read_stdout_within(mut into, SLICE_NS) catch {
+        std.sys.IoError { kind, .. } => {
+            wait.check()?
+            // Any other error is unlikely with a pipe. It also means that nothing more comes.
+            return if kind is .TimedOut { wait.Read.Nothing } else { wait.Read.End }
+        }
+    }
+    if size == 0 { wait.Read.End } else { wait.Read.Data }
+}
+
+/// Says how a program ended. If it still runs, this returns at once, or with `patient` after at most 50 ms.
+pub fn wait.exit(mut child: std.sys.IoChild, patient: bool) -> Option<std.sys.Exit> fails { Problem, Stopped } {
+    wait.check()?
+    let exit: Option<std.sys.Exit> = try {
+        if patient { child.wait_within(SLICE_NS)? } else { child.try_wait()? }
+    } catch { std.sys.IoError { kind, .. } => fail Problem { text: "waiting for the command: $kind" } }
+    exit
+}
+
+/// Waits 1 ms, also after a signal, because stopping the programs of a command has to finish.
+pub fn wait.moment() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(1)) }

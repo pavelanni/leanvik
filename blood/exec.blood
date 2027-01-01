@@ -1,0 +1,134 @@
+/// The tool that runs shell commands.
+namespace leanvik
+
+/// How long we read the output after we stopped the group. Usually it ends at once. But a program outside the group, for
+/// example in its own session, can keep it open.
+priv const DRAIN_NS: u64 = 1_000_000_000
+/// How often we send the signal to a group. In our tests with Rust, two times were always enough.
+priv const KILL_ATTEMPTS: u64 = 20
+priv const SECOND_NS: u64 = 1_000_000_000
+/// About a century, so that a larger limit can't overflow when it becomes nanoseconds.
+priv const MAX_SECONDS: u64 = 3_000_000_000
+
+/// The description and the arguments as JSON.
+pub fn exec.definition(seconds: u64) -> str {
+    let description = "Run a shell command with sh -c in the workspace. Returns stdout and stderr together, then the exit code. The command gets no input. It is stopped after $seconds seconds, and programs in the background are stopped when the command ends. Only the start of a large output is kept."
+    "{\"name\":\"exec\",\"description\":\"$description\",\"parameters\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"description\":\"The command, for example: grep -n total *.txt | head\"}},\"required\":[\"command\"],\"additionalProperties\":false}}"
+}
+
+/// Our environment without the API key, for the commands. A task can't read the environment, so the main thread calls this.
+/// Variables that aren't valid UTF-8 are left out, because Blood can't pass them on.
+pub fn exec.environment() -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() {
+        if name != "LLM_API_KEY" { env.push("$name=$value") }
+    }
+    env
+}
+
+/// Runs a command for at most `seconds` and returns its output with the markers, at most `max` bytes. A command that fails
+/// or that we stop is a result too. An error means that it didn't start.
+pub fn exec.run(workspace: str, command: str, env: Vec<str>, seconds: u64, max: u64) -> str
+    needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys }
+    fails { Problem, Stopped }
+{
+    let shell = std.sys.command("sh")
+    shell.args = ["-c", command.clone()]
+    shell.cwd = workspace.clone()
+    shell.env = .Some(env.clone())
+    let child = std.sys.spawn_io(shell, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true,
+    }) catch {
+        // E2BIG, which Blood has no name for.
+        std.sys.IoError { kind: .Other { code: 7 }, .. } => fail Problem { text: "starting the command: it is too long" }
+        std.sys.IoError { kind, .. } => fail Problem { text: "starting the command: $kind" }
+    }
+    defer std.sys.IoChild.abort(move child)
+
+    let kept = Output { bytes: std.bytes.Bytes.new(), max: max, more: false }
+    let open = true
+    let marker = run_group(mut child, seconds, mut kept, mut open)?
+    // What the command wrote just before its end is still in the pipe.
+    let end = std.sys.Clock.now() + DRAIN_NS
+    while open && std.sys.Clock.now() < end { open = read_output(mut child, mut kept)? }
+    // A signal can also come during the last wait.
+    wait.check()?
+    into_result(kept, marker)
+}
+
+/// Waits until the shell ends or the time is over, and returns the marker for it. In every case, also after a signal, all
+/// programs in the group are stopped when this returns. `open` becomes false at the end of the output.
+priv fn run_group(mut child: std.sys.IoChild, seconds: u64, mut kept: Output, mut open: bool) -> str
+    needs { std.sys.Clock, std.sys.ProcSys }
+    fails { Problem, Stopped }
+{
+    // Read the number now, because it is 0 after the shell has ended.
+    let group = child.pid()
+    defer stop_group(group)
+    let deadline = std.sys.Clock.now() + std.num.min(seconds, MAX_SECONDS) * SECOND_NS
+    while std.sys.Clock.now() < deadline {
+        // Read all the time, because a command waits while the pipe is full. The output can end before the command.
+        if open { open = read_output(mut child, mut kept)? }
+        if wait.exit(mut child, !open)? is .Some(exit) { return "[exit code: ${exit_code(exit)}]" }
+    }
+    "[timed out after $seconds seconds]"
+}
+
+/// Stops all programs in the group of the shell. SIGKILL, because programs can ignore the other signals.
+///
+/// An error means that all have ended. On macOS, the signal can miss a program that is just being started, so repeat it. Not
+/// forever, because on Linux there is no error while an ended program still waits for its parent.
+priv fn stop_group(shell: u32) needs { std.sys.Clock, std.sys.ProcSys } {
+    // 0 would stop our own group, and 1 every program that we may stop.
+    if shell < 2 { return }
+    for _ in 0..KILL_ATTEMPTS {
+        if std.sys.ProcSys.kill(0 - shell.to_i32(), std.sys.SIGKILL) != 0 { return }
+        wait.moment()
+    }
+}
+
+/// Reads what is there, and returns false at the end of the output.
+priv fn read_output(mut child: std.sys.IoChild, mut kept: Output) -> bool fails { Stopped } {
+    let chunk = std.bytes.Bytes.new()
+    let read = wait.output(mut child, mut chunk)?
+    keep(mut kept, chunk.view_of())
+    !(read is .End)
+}
+
+/// The exit code as shells show it: 128 plus the number of the signal, if one ended the command.
+priv fn exit_code(exit: std.sys.Exit) -> u64 {
+    match exit {
+        .Code(code) => code.to_u64()
+        .Signal(number) => 128 + number.to_u64()
+        .Unknown => 128
+    }
+}
+
+/// The output of a command. Only its first `max` bytes are in memory.
+priv struct Output {
+    bytes: std.bytes.Bytes,
+    max: u64,
+    /// There were more bytes than we kept.
+    more: bool,
+}
+
+/// What doesn't fit is thrown away.
+priv fn keep(mut output: Output, chunk: [u8]) {
+    let room = std.num.min(output.max - output.bytes.len(), chunk.len())
+    output.bytes.push_bytes(chunk[0..room])
+    if room < chunk.len() { output.more = true }
+}
+
+/// Returns the output with the markers as the last lines, at most `max` bytes together.
+priv fn into_result(output: Output, marker: str) -> str {
+    // First replace what isn't UTF-8, because the replacement is larger than one byte.
+    let text = output.bytes.clone().into_str_lossy()
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+    if output.more || text.len() + marker.len() > output.max {
+        let room = std.u64.saturating_sub(output.max, TRUNCATED.len() + marker.len() + 2)
+        text = text[0..text.floor_char_boundary(room)].clone()
+        if !text.ends_with("\n") { text.push("\n") }
+        text.push("$TRUNCATED\n")
+    }
+    "$text$marker"
+}

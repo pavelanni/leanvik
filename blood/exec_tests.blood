@@ -1,0 +1,31 @@
+namespace leanvik
+
+priv const MARKER: str = "[exit code: 0]"
+
+priv fn result_of(bytes: [u8], more: bool) -> str {
+    let output = Output { bytes: std.bytes.Bytes.new(), max: 40, more: more }
+    keep(mut output, bytes)
+    into_result(output, MARKER)
+}
+
+test "exec: a result that fits stays as it is" {
+    // 25 bytes, a line break and the marker with 14 bytes.
+    let text = "aaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert result_of(std.bytes.of_str(text), false) == "$text\n$MARKER"
+}
+
+test "exec: the markers count for the limit" {
+    let cut = "aaaaaaaaaaaaa\n[truncated]\n$MARKER"
+    assert cut.len() == 40
+    assert result_of(std.bytes.of_str("aaaaaaaaaaaaaaaaaaaaaaaaaa"), false) == cut
+}
+
+test "exec: the result says that more came" {
+    assert result_of(std.bytes.of_str("abc"), true) == "abc\n[truncated]\n$MARKER"
+}
+
+test "exec: replaced bytes count for the limit" {
+    // Each byte becomes a character of 3 bytes.
+    let bytes: Vec<u8> = [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]
+    assert result_of(bytes, false) == "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\n[truncated]\n$MARKER"
+}

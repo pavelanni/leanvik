@@ -12,12 +12,18 @@ pub struct tools.Tools {
     /// Absolute and without symbolic links.
     pub workspace: str,
     pub max_result_bytes: u64,
+    pub exec_timeout_seconds: u64,
+    /// The environment of the commands.
+    pub env: Vec<str>,
 }
 
 /// What the model gets back from a tool call.
 pub struct tools.Result { pub text: str, pub failed: bool }
 
-pub fn tools.prepare(settings: config.Config) -> tools.Tools needs { std.sys.Fs } fails { Problem } {
+pub fn tools.prepare(settings: config.Config) -> tools.Tools
+    needs { std.sys.Env, std.sys.Fs }
+    fails { Problem }
+{
     let workspace = std.sys.Fs.resolve(settings.workspace) catch {
         std.sys.IoError { kind, .. } => fail Problem { text: "workspace: $kind" }
     }
@@ -25,13 +31,16 @@ pub fn tools.prepare(settings: config.Config) -> tools.Tools needs { std.sys.Fs 
         allowed: settings.allowed_tools.clone(),
         workspace: workspace,
         max_result_bytes: settings.max_result_bytes,
+        exec_timeout_seconds: settings.exec_timeout_seconds,
+        env: exec.environment(),
     }
 }
 
 /// Describes the allowed tools for the model, each as a JSON object.
 pub fn tools.definitions(offered: tools.Tools) -> Vec<str> {
     let list: Vec<str> = []
-    for (name, definition) in [("read_file", READ_FILE), ("write_file", WRITE_FILE)] {
+    let run = exec.definition(offered.exec_timeout_seconds)
+    for (name, definition) in [("exec", run), ("read_file", READ_FILE), ("write_file", WRITE_FILE)] {
         if offered.allowed.contains(name) { list.push("{\"type\":\"function\",\"function\":$definition}") }
     }
     list
@@ -39,7 +48,7 @@ pub fn tools.definitions(offered: tools.Tools) -> Vec<str> {
 
 /// Runs one tool call. Everything that goes wrong becomes a result, so that the model can react.
 pub fn tools.run(offered: tools.Tools, name: str, arguments: str) -> tools.Result
-    needs { std.sys.Fs }
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.ProcSys }
     fails { Stopped }
 {
     // The file tools don't wait, so look here, or else the other calls of an answer would still run after a signal.
@@ -50,23 +59,42 @@ pub fn tools.run(offered: tools.Tools, name: str, arguments: str) -> tools.Resul
             failed = true
             "error: $text"
         }
+        Stopped {} => fail Stopped {}
     }
     tools.Result { text: cut(text, offered.max_result_bytes), failed: failed }
 }
 
 /// The result of a call that doesn't run, because the model reached its output limit while it wrote the answer.
-pub fn tools.cut_off(offered: tools.Tools) -> tools.Result {
+pub fn tools.cut_off(offered: tools.Tools, name: str) -> tools.Result {
     let text = "error: this call didn't run, because your answer was cut off at the output limit. Try again with a shorter call."
+    // write_file replaces the file, so without exec there is no way to add to it.
+    if name == "write_file" && offered.allowed.contains("exec") {
+        text = "$text For a large file, write a first part, then add the rest in smaller steps with exec."
+    }
     tools.Result { text: cut(text, offered.max_result_bytes), failed: true }
 }
 
-priv fn call_tool(offered: tools.Tools, name: str, arguments: str) -> str needs { std.sys.Fs } fails { Problem } {
+priv fn call_tool(offered: tools.Tools, name: str, arguments: str) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.ProcSys }
+    fails { Problem, Stopped }
+{
     // The model can ask for a tool that we didn't offer, so check it again here.
     if !offered.allowed.contains(name) {
         let allowed = if offered.allowed.is_empty() { "none" } else { std.text.join(offered.allowed, ", ") }
         fail Problem { text: "this tool doesn't exist or isn't allowed (allowed tools: $allowed): $name" }
     }
     match name {
+        "exec" => {
+            let args = tools.parse_object(arguments)?
+            check_names(args, ["command"])?
+            exec.run(
+                offered.workspace,
+                text_argument(args, "command")?,
+                offered.env,
+                offered.exec_timeout_seconds,
+                offered.max_result_bytes,
+            )?
+        }
         "read_file" => {
             let args = tools.parse_object(arguments)?
             check_names(args, ["path", "offset", "limit"])?

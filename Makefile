@@ -12,15 +12,9 @@ BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
 
 # The shared tests that the Blood version passes already. Each PR adds more, and this list goes away with the
 # last one.
-BLOOD_TESTS := ^(TestHarness_.*|TestR01_RefusedCertificate|$\
-TestR02_(ContinuesText|NoText|CutOffToolCalls|TextThenToolCall|CountsAsStep|$\
-HintForLineBreaks)|TestR04_(EmptyEndOfCutOffText|EmptyAnswer)|TestModel_.*|TestR03_(ReturnsReasoning|$\
-LeavesOutNull|CutOffText)|TestCLI_.*|TestWriteFile_.*|TestR15_(WriteStaysInside|LinkInsideWorks|$\
-ReadStaysInside)|TestR14_(SmallFile|OffsetAndLimit|PagesGiveWholeFile|LongLine|LineBreakAtLimit|LargeFile)|$\
-TestReadFile_.*|TestR07_ModelSeesError|TestR05_(RunsAllToolCallsInOrder|SeveralSteps|TextWithToolCall)|$\
-TestR06_(BadArguments|UnusualToolCalls|UnknownTool)|TestR08_(OnlyAllowedTools|NoListNoTools|SeveralTools)|$\
-TestR10_(MaxSteps|AnswerInLastStep|ContextFull)|TestLoop_.*|TestR09_LargeError|TestSettings_.*|$\
-TestR12_SignalStopsBlockedAgent)$$|^TestR12_SignalStopsAgent$$/during_(a_request|an_answer)$$
+BLOOD_TESTS := ^(TestHarness_.*|TestR01_RefusedCertificate|TestR(02|03|04|05|06|07|08|09|10|11|13|14)_.*|TestR12_(Exec|SignalStops).*|$\
+TestR15_(WriteStaysInside|LinkInsideWorks|ReadStaysInside)|TestModel_.*|TestCLI_.*|TestSettings_.*|TestLoop_.*|$\
+TestReadFile_.*|TestWriteFile_.*)$$
 
 .PHONY: build lint test check image test-image blood-build blood-waits blood-lint blood-test \
 	blood-test-linux

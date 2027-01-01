@@ -32,7 +32,7 @@ pub fn agent.run(
     task: str,
     progress: agent.Progress,
 ) -> Option<str>
-    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Stdio }
 {
     let client = model.client(settings.model, key)
     try {
@@ -58,7 +58,7 @@ priv fn agent.work(
     task: str,
     progress: agent.Progress,
 ) -> str
-    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Stdio }
     fails { Problem, Stopped }
 {
     // Each message as JSON.
@@ -112,11 +112,11 @@ priv fn add(total: std.sync.Atomic<u64>, more: u64) {
 /// Runs a tool call, prints a line about it, and returns the message with its result. If the answer was cut off, it
 /// doesn't run any call, because the last one could be incomplete, and others could be missing.
 priv fn run_call(offered: tools.Tools, call: model.ToolCall, step: u64, cut_off: bool) -> str
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Stdio }
     fails { Stopped }
 {
     let started = std.sys.Clock.now()
-    let result = if cut_off { tools.cut_off(offered) } else { tools.run(offered, call.name, call.arguments)? }
+    let result = if cut_off { tools.cut_off(offered, call.name) } else { tools.run(offered, call.name, call.arguments)? }
     output.tool(step, call.name, std.sys.Clock.now() - started, result)
     "{\"role\":\"tool\",\"tool_call_id\":${std.json.encode(call.id)},\"content\":${std.json.encode(result.text)}}"
 }
