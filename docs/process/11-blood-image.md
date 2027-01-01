@@ -64,7 +64,7 @@ Also, the PRs don't match exactly:
 | 2 | 1 of 14 | 6 of 19 | 22 minutes | 32 minutes | 99,393 | 87,786 |
 | 3 | 0 of 23 | 2 of 11 | 24 minutes | 19 minutes | 87,105 | 32,027 |
 | 4 | 1 of 26 | 8 of 21 | 31 minutes | 16 minutes | 111,339 | 61,648 |
-| 5 | 0 of 8 | - | 28 minutes | - | 77,459 | - |
+| 5 | 0 of 8 | 0 of 3 | 28 minutes | 25 minutes | 77,459 | 44,239 |
 
 - **Refused builds** are commands that build, check or test, where the compiler refused the code. The numbers are
   approximate, see the [design](../blood-design.md#comparison-with-rust). PR 2 in Blood includes a bug fix in Rust.
@@ -106,3 +106,34 @@ The goal of a second language was to find places where the text or the tests wer
 - **A test that fitted only a program that works in its main thread,** see above.
 
 The [known differences](../blood-design.md#known-differences) are what is left.
+
+## Two reviews by other AI models
+
+Ergo reviewed the PR first. Then GLM-5.3 reviewed it again, with the fixes. Neither found a problem in the image, in CI
+or in the changed test. Both repeated that test under load, without a failure.
+
+| Model | Finding | Result |
+| --- | --- | --- |
+| Ergo | This page said that Rust has one thread. It has two, and the difference is which one does the work | Fixed |
+| Ergo | The comparison left out the time of the trial, and didn't say that the PRs don't match exactly | Fixed |
+| Ergo | The sizes for Rust seemed to come from the older, published image | Wrong, but now the page says what we measured |
+| GLM-5.3 | The list of build tools that must not be in the image had no `lld` | Added |
+
+Without the second finding, this page would have said that the work in Blood didn't take longer than in Rust.
+
+## What the person decided
+
+- To fix the shared test in this PR. The AI agent had to ask, because we never change a shared test only so that Blood
+  passes it.
+- To have two local reviews, with different models, and no review by CodeRabbit.
+- To merge when all findings are fixed, without asking again.
+
+## Time and tokens
+
+| Session | Working time | New input tokens | Cached input tokens | Output tokens |
+| --- | --- | --- | --- | --- |
+| Blood PR 5 | 25 minutes | 196,598 | 5,955,763 | 44,239 |
+
+The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted as in
+[PR 0](00-setup.md#time-and-tokens), until just before this page was finished. The tokens of the two reviewers and of the
+model in the example aren't included.
