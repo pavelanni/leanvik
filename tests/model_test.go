@@ -3,6 +3,8 @@ package tests
 import (
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -236,6 +238,42 @@ func TestModel_NotReachable(t *testing.T) {
 	wantTaskError(t, got, "model server", "refused")
 	if !strings.Contains(got.stderr, "total steps=0 ") {
 		t.Errorf("stderr = %q, want 0 steps", got.stderr)
+	}
+}
+
+// The server closes the connection while a tool runs, as many do with one that isn't used for a while. The agent has
+// to open a new one. That is no failed request, so there is no warning.
+func TestModel_ClosedConnection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x")
+	createFile(t, path, "")
+	// Going through the first line takes longer than the server waits before it closes the connection. The file needs
+	// almost no space on the disk.
+	const size = 1 << 30
+	if err := os.Truncate(path, size); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("\nend"), size); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	first := toolReply(toolCall{"a", "read_file", `{"path": "x", "offset": 2}`})
+	first.close = true
+	m := newMockModel(t, first, textReply("done"))
+	got := runWithConfig(t, workspaceConfig(m, dir, "read_file"))
+	wantAnswer(t, got, "done\n")
+	if results := toolResults(t, m.request(t, 1)); len(results) != 1 || results[0].text != "end" {
+		t.Errorf("results = %v, want the second line", results)
+	}
+	if texts := warnings(t, got); len(texts) > 0 {
+		t.Errorf("warnings = %q, want none", texts)
 	}
 }
 
