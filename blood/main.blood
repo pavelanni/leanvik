@@ -14,7 +14,15 @@ priv struct Args {
 }
 
 /// Everything that the agent needs for its task.
-priv struct Prepared { settings: config.Config, offered: tools.Tools, key: Option<str>, task: str }
+priv struct Prepared {
+    /// The system prompt already includes the part about skills.
+    settings: config.Config,
+    offered: tools.Tools,
+    key: Option<str>,
+    task: str,
+    /// Problems with the skills. They wait here until the task starts, because wrong settings print only an error.
+    warnings: Vec<str>,
+}
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.ProcSys } {
@@ -50,7 +58,11 @@ priv fn run(prepared: Prepared, signals: std.sys.SignalWatcher) -> u8
     let progress = agent.no_progress()
     let error = wait.with_signals(
         signals,
-        { => agent.run(prepared.settings, prepared.offered, prepared.key, prepared.task, progress) },
+        { =>
+            // In the task too, because printing can wait.
+            for text in prepared.warnings { output.warning(text) }
+            agent.run(prepared.settings, prepared.offered, prepared.key, prepared.task, progress)
+        },
         { text => print_end(.Some(text.clone()), progress, started) },
     ) catch { std.sys.IoError { kind, .. } => return cannot_watch(kind) }
     print_end(error, progress, started)
@@ -66,11 +78,19 @@ priv fn print_end(error: Option<str>, progress: agent.Progress, started: u64) ne
 priv fn prepare() -> Prepared needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let args = parse_args(std.os.args_bytes())?
     let settings = config.load(args.config)?
-    let offered = tools.prepare(settings)?
+    let folder: Option<str> = .None
+    let warnings: Vec<str> = []
+    if settings.skills_dir is .Some(dir) {
+        let found = skills.load(dir)?
+        folder = .Some(found.folder.clone())
+        settings.system_prompt.push(skills.prompt(found.list))
+        warnings = found.warnings.clone()
+    }
+    let offered = tools.prepare(settings, folder)?
     let key = api_key()?
     // Last, so that wrong settings are reported without waiting for stdin.
     let task = read_task(args.task)?
-    Prepared { settings: settings, offered: offered, key: key, task: task }
+    Prepared { settings: settings, offered: offered, key: key, task: task, warnings: warnings }
 }
 
 /// Reads `--config <file>` and the task, in any order. The path can have any bytes, the task must be UTF-8.

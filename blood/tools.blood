@@ -11,6 +11,8 @@ pub struct tools.Tools {
     pub allowed: Vec<str>,
     /// Absolute and without symbolic links.
     pub workspace: str,
+    /// The skills folder, in the same form. Only for reading.
+    pub skills: Option<str>,
     pub max_result_bytes: u64,
     pub exec_timeout_seconds: u64,
     /// The environment of the commands.
@@ -20,7 +22,8 @@ pub struct tools.Tools {
 /// What the model gets back from a tool call.
 pub struct tools.Result { pub text: str, pub failed: bool }
 
-pub fn tools.prepare(settings: config.Config) -> tools.Tools
+/// `skills` is the skills folder, absolute and without symbolic links.
+pub fn tools.prepare(settings: config.Config, skills: Option<str>) -> tools.Tools
     needs { std.sys.Env, std.sys.Fs }
     fails { Problem }
 {
@@ -30,6 +33,7 @@ pub fn tools.prepare(settings: config.Config) -> tools.Tools
     tools.Tools {
         allowed: settings.allowed_tools.clone(),
         workspace: workspace,
+        skills: skills.clone(),
         max_result_bytes: settings.max_result_bytes,
         exec_timeout_seconds: settings.exec_timeout_seconds,
         env: exec.environment(),
@@ -40,7 +44,8 @@ pub fn tools.prepare(settings: config.Config) -> tools.Tools
 pub fn tools.definitions(offered: tools.Tools) -> Vec<str> {
     let list: Vec<str> = []
     let run = exec.definition(offered.exec_timeout_seconds)
-    for (name, definition) in [("exec", run), ("read_file", READ_FILE), ("write_file", WRITE_FILE)] {
+    let read = files.read_definition(offered.skills.is_some())
+    for (name, definition) in [("exec", run), ("read_file", read), ("write_file", WRITE_FILE)] {
         if offered.allowed.contains(name) { list.push("{\"type\":\"function\",\"function\":$definition}") }
     }
     list
@@ -100,6 +105,7 @@ priv fn call_tool(offered: tools.Tools, name: str, arguments: str) -> str
             check_names(args, ["path", "offset", "limit"])?
             files.read(
                 offered.workspace,
+                offered.skills,
                 text_argument(args, "path")?,
                 number_argument(args, "offset")? ?? 1,
                 number_argument(args, "limit")? ?? std.u64.MAX,
@@ -109,7 +115,12 @@ priv fn call_tool(offered: tools.Tools, name: str, arguments: str) -> str
         "write_file" => {
             let args = tools.parse_object(arguments)?
             check_names(args, ["path", "content"])?
-            files.write(offered.workspace, text_argument(args, "path")?, text_argument(args, "content")?)?
+            files.write(
+                offered.workspace,
+                offered.skills,
+                text_argument(args, "path")?,
+                text_argument(args, "content")?,
+            )?
         }
         _ => fail Problem { text: "$name isn't supported yet" }
     }

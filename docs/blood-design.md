@@ -1,6 +1,6 @@
 # Design of the Blood version
 
-Status: approach approved on 2026-12-31. The first three of the five [steps](#steps) are built.
+Status: approach approved on 2026-12-31. The first four of the five [steps](#steps) are built.
 
 [SPEC.md](../SPEC.md) says what the agent does, and the [design of the Rust version](rust-design.md) has the
 decisions that apply to all languages. This document has only what is different in Blood. The
@@ -160,4 +160,6 @@ assigns commands to a PR by time, and it can't see errors that went to a log fil
 - **Ignored signals:** if the agent starts with SIGINT ignored, as a background job of a script does, its commands
   ignore it too. In Rust, they don't. The agent itself stops in both.
 - **Proxy settings** such as `HTTPS_PROXY` work in Rust. We haven't checked them in Blood.
+- **Unusual headers of skills:** the two YAML parsers differ in details. For example, a skill with the name `007` is `7`
+  in Rust and `007` in Blood, and Blood refuses control characters. Normal headers give the same result.
 - **Aliases in YAML:** Blood's parser accepts them even with a limit of 0, so our code has to look for them itself (R21).

@@ -24,3 +24,10 @@ test "output: a message stays one line without control characters" {
         assert std.sys.Stdio.Capture.stderr_text()? == "error: a b [2Jc d é\n"
     }
 }
+
+test "output: a warning stays one line too" {
+    provide { std.sys.Stdio.Capture } {
+        output.warning("a\nerror: b")
+        assert std.sys.Stdio.Capture.stderr_text()? == "warning: a error: b\n"
+    }
+}

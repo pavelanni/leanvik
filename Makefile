@@ -10,12 +10,6 @@ BLOOD ?= $(HOME)/.blood/bin/blood
 BLOOD_BIN := $(CURDIR)/build/leanvik-blood
 BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
 
-# The shared tests that the Blood version passes already. Each PR adds more, and this list goes away with the
-# last one.
-BLOOD_TESTS := ^(TestHarness_.*|TestR01_RefusedCertificate|TestR(02|03|04|05|06|07|08|09|10|11|13|14)_.*|TestR12_(Exec|SignalStops).*|$\
-TestR15_(WriteStaysInside|LinkInsideWorks|ReadStaysInside)|TestModel_.*|TestCLI_.*|TestSettings_.*|TestLoop_.*|$\
-TestReadFile_.*|TestWriteFile_.*)$$
-
 .PHONY: build lint test check image test-image blood-build blood-waits blood-lint blood-test \
 	blood-test-linux
 
@@ -73,7 +67,7 @@ blood-lint: blood-waits
 
 blood-test: blood-build
 	cd blood && $(BLOOD) test
-	cd tests && LEANVIK_BIN="$(BLOOD_BIN)" go test -count=1 -run '$(BLOOD_TESTS)' .
+	cd tests && LEANVIK_BIN="$(BLOOD_BIN)" go test -count=1 .
 
 # The image build runs check, lint and the unit tests. Then the shared tests run inside the image, like in
 # test-image. --init removes finished programs, because this image has no init process of its own.
@@ -84,5 +78,6 @@ blood-test-linux: blood-waits
 		GOARCH=$$(podman image inspect --format '{{.Architecture}}' $(BLOOD_BUILD_IMAGE)) \
 		go test -c -o ../build/agent-tests .
 	podman run --rm --init --read-only --cap-drop=all --workdir /tmp \
-		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
-		--entrypoint /agent-tests $(BLOOD_BUILD_IMAGE) -test.count=1 -test.run '$(BLOOD_TESTS)'
+		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" \
+		-v "$(CURDIR)/example:/example:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
+		--entrypoint /agent-tests $(BLOOD_BUILD_IMAGE) -test.count=1

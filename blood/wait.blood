@@ -153,6 +153,11 @@ pub fn wait.request(request: http.ClientRequest) -> wait.Reply
     wait.Reply { status: status, headers: headers, body: body, broken: broken }
 }
 
+/// Waits before a new attempt.
+pub fn wait.pause(seconds: u64) needs { std.tasks.Tasks } fails { Stopped } {
+    std.tasks.sleep(std.time.seconds(seconds.to_i64())) catch { _ => fail Stopped {} }
+}
+
 /// What came from a program in one slice of time.
 @derive(Copy)
 pub enum wait.Read { Data, Nothing, End }

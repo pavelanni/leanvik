@@ -8,20 +8,28 @@ priv const BLOCK_BYTES: u64 = 65_536
 /// The permissions of a new file, less what the umask forbids: read and write for everyone, as for other programs.
 priv const NEW_FILE_MODE: u32 = 438
 
-pub const READ_FILE: str = r#"{"name":"read_file","description":"Read a text file in the workspace. Large files come in pages: the last line of a result says how to get the next page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Path of the file, absolute or relative to the workspace"},"offset":{"type":"integer","minimum":1,"description":"First line to read, starting at 1"},"limit":{"type":"integer","minimum":1,"description":"Largest number of lines to read"}},"required":["path"],"additionalProperties":false}}"#
+/// Both parts of the definition of `read_file`. The place comes between them.
+priv const READ_FILE_START: str = r#"{"name":"read_file","description":"Read a text file "#
+priv const READ_FILE_END: str = r#". Large files come in pages: the last line of a result says how to get the next page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Path of the file, absolute or relative to the workspace"},"offset":{"type":"integer","minimum":1,"description":"First line to read, starting at 1"},"limit":{"type":"integer","minimum":1,"description":"Largest number of lines to read"}},"required":["path"],"additionalProperties":false}}"#
 pub const WRITE_FILE: str = r#"{"name":"write_file","description":"Write a text file in the workspace. Replaces an existing file and creates missing folders.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Path of the file, relative to the workspace"},"content":{"type":"string","description":"The complete new content"}},"required":["path","content"],"additionalProperties":false}}"#
+
+/// Describes `read_file` for the model. With `skills`, it can read there too.
+pub fn files.read_definition(skills: bool) -> str {
+    let place = if skills { "in the workspace or in the folder of a skill" } else { "in the workspace" }
+    "$READ_FILE_START$place$READ_FILE_END"
+}
 
 /// The part of a file that is read but not used yet.
 priv struct Block { bytes: std.bytes.Bytes, at: u64 }
 
 /// Returns one page of a file, with at most `max` bytes including the markers. Never has more than one page and one block
 /// in memory, however large the file or a line is.
-pub fn files.read(workspace: str, path: str, offset: u64, limit: u64, max: u64) -> str
+pub fn files.read(workspace: str, skills: Option<str>, path: str, offset: u64, limit: u64, max: u64) -> str
     needs { std.sys.Fs }
     fails { Problem }
 {
     if offset == 0 || limit == 0 { fail Problem { text: "offset and limit must be at least 1" } }
-    let resolved = files.resolve(workspace, path)?
+    let resolved = files.resolve(workspace, skills, path)?
     check_regular(resolved, path)?
     let fd = std.sys.Fs.open(resolved, .Read) catch { std.sys.IoError { kind, .. } => fail in_path(path, kind) }
     defer std.sys.Fs.close_quiet(move fd)
@@ -121,8 +129,30 @@ priv fn take_line(fd: std.os.Fd, path: str, mut block: Block, max: u64) -> std.b
     line
 }
 
-pub fn files.write(workspace: str, path: str, content: str) -> str needs { std.sys.Fs } fails { Problem } {
-    let resolved = files.resolve(workspace, path)?
+/// Returns the first `max` bytes of a file, for the header of a skill.
+pub fn files.start_of(path: str, max: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        if std.sys.Fs.lstat(path)?.kind != .File { fail Problem { text: "not a regular file" } }
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        while bytes.len() < max && std.sys.Fs.read_some_max(fd, mut bytes, max - bytes.len())? > 0 {}
+    } catch {
+        std.sys.IoError { kind, .. } => fail Problem { text: "$kind" }
+        Problem { text } => fail Problem { text: text }
+    }
+    bytes
+}
+
+pub fn files.write(workspace: str, skills: Option<str>, path: str, content: str) -> str
+    needs { std.sys.Fs }
+    fails { Problem }
+{
+    let resolved = files.resolve(workspace, .None, path)?
+    // The skills folder can be inside the workspace. Changed skills would change later tasks.
+    if skills is .Some(folder) && files.is_inside(resolved, folder) {
+        fail Problem { text: "$path: the skills folder is only for reading" }
+    }
     try {
         if std.sys.Fs.exists(resolved)? { check_regular(resolved, path)? }
         if std.path.parent_view(resolved) is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
@@ -145,11 +175,12 @@ priv fn check_regular(resolved: str, path: str) needs { std.sys.Fs } fails { Pro
     if stat.kind != .File { fail Problem { text: "$path: not a regular file" } }
 }
 
-/// Turns a path from the model into a path without symbolic links, and refuses it if it is outside of the workspace. The
-/// file itself doesn't have to exist. The workspace must be an absolute path without links. A relative path starts there.
+/// Turns a path from the model into a path without symbolic links, and refuses it if it is outside of the workspace and
+/// of the skills folder. The file itself doesn't have to exist. Both folders must be absolute paths without links.
+/// A relative path always starts in the workspace.
 ///
 /// `Fs.resolve` alone isn't enough, because it doesn't say if it went through a link without a target.
-pub fn files.resolve(workspace: str, path: str) -> str needs { std.sys.Fs } fails { Problem } {
+pub fn files.resolve(workspace: str, skills: Option<str>, path: str) -> str needs { std.sys.Fs } fails { Problem } {
     if path.is_empty() { fail Problem { text: "the path is empty" } }
     // An absolute path starts at "/".
     let resolved = if path.starts_with("/") { "/" } else { workspace.clone() }
@@ -176,12 +207,16 @@ pub fn files.resolve(workspace: str, path: str) -> str needs { std.sys.Fs } fail
         }
         resolved = next
     }
-    if !is_inside(resolved, workspace) { fail Problem { text: "$path: outside of the workspace" } }
+    if files.is_inside(resolved, workspace) { return resolved }
+    let .Some(folder) = skills else { fail Problem { text: "$path: outside of the workspace" } }
+    if !files.is_inside(resolved, folder) {
+        fail Problem { text: "$path: outside of the workspace and the skills folder" }
+    }
     resolved
 }
 
 /// Compares whole names, so "/work2" isn't inside "/work".
-priv fn is_inside(path: str, folder: str) -> bool {
+pub fn files.is_inside(path: str, folder: str) -> bool {
     path == folder || folder == "/" || path.starts_with("$folder/")
 }
 

@@ -1,0 +1,47 @@
+namespace leanvik
+
+priv fn repeat(part: str, count: u64) -> str {
+    let text = ""
+    for _i in 0..count { text.push(part) }
+    text
+}
+
+/// The error of a header, or an empty text if it is valid.
+priv fn skills.error_of(header: str) -> str {
+    skills.parse(header) catch { Problem { text } => return text }
+    ""
+}
+
+test "skills: the header is between two lines with hyphens" {
+    assert (skills.header("---\nname: x\n---\nText") ?? "") == "---\nname: x\n"
+    assert (skills.header("\u{feff}--- \r\nname: x\r\n---\r\n") ?? "") == "--- \r\nname: x\r\n"
+    assert (skills.header("---\n---") ?? "") == "---\n"
+    for text in ["", "# Title\n---\n---\n", "---\nname: x\n", "----\n---\n"] { assert skills.header(text) is .None }
+}
+
+test "skills: 64 levels of nesting are allowed, and 65 aren't" {
+    let header = "---\nname: x\ndescription: X.\nmore: "
+    // The header itself is the first level.
+    for inner in ["", "1"] {
+        assert skills.error_of("$header${repeat("[", 63)}$inner${repeat("]", 63)}\n") == ""
+        assert skills.error_of("$header${repeat("[", 64)}$inner${repeat("]", 64)}\n").contains("nesting")
+    }
+}
+
+test "skills: errors have a line, and no text from the file" {
+    for text in ["name: x: secret", "name: a\nname: secret", "name: \"\\qsecret\"", "name: a\n\tsecret: b", "%secret"] {
+        let error = skills.error_of("---\n$text\n")
+        assert error.contains("line ")
+        assert !error.contains("secret")
+    }
+}
+
+test "skills: an alias is refused, also if nothing uses it" {
+    for text in ["more: [*a]", "*a : b", "<<: *a", "more: {b: [1, *a]}"] {
+        assert skills.error_of("---\nname: &a x\ndescription: X.\n$text\n").contains("alias")
+    }
+}
+
+test "skills: without a skill, the system prompt has nothing about skills" {
+    assert skills.prompt([]) == ""
+}
