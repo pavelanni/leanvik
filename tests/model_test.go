@@ -249,7 +249,7 @@ func TestModel_ClosedConnection(t *testing.T) {
 	createFile(t, path, "")
 	// Going through the first line takes longer than the server waits before it closes the connection. The file needs
 	// almost no space on the disk.
-	const size = 256 << 20
+	const size = 1 << 30
 	if err := os.Truncate(path, size); err != nil {
 		t.Fatal(err)
 	}
