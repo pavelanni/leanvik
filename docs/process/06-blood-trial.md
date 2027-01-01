@@ -1,8 +1,9 @@
 # Blood trial
 
 This page covers one session: the plan, the work and the review of a trial with the language Blood. The question:
-can Blood carry the first version of Leanvik, and MCP after it? The trial isn't a part of the agent. Its code is in
-`blood/trial/`, and the first PR of the Blood version removes it.
+can Blood carry the first version of Leanvik, and MCP after it? The trial isn't a part of the agent. Its code was in
+`blood/trial/`. The first PR of the Blood version removed it, but it is still in the
+[history](https://github.com/pavelanni/leanvik/tree/118504c/blood/trial).
 
 **The answer: yes.** We suggest to start with version 0.1 in Blood.
 
@@ -112,7 +113,7 @@ it sends anything.
 
 ## How to repeat it
 
-On Linux x86-64, with a copy of `mock_llm.py` from the
+On Linux x86-64, at the commit `118504c`, with a copy of `mock_llm.py` from the
 [benchmark repository](https://github.com/redhat-et/leanagents):
 
 ```bash

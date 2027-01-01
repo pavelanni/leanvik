@@ -5,7 +5,18 @@ LEANVIK_BIN := $(CURDIR)/rust/target/debug/leanvik
 IMAGE := localhost/leanvik
 IMAGE_DIR := rust
 
-.PHONY: build lint test check image test-image
+# The Blood version. BLOOD is the compiler, exactly the version in blood/package.blood.
+BLOOD ?= $(HOME)/.blood/bin/blood
+BLOOD_BIN := $(CURDIR)/build/leanvik-blood
+BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
+
+# The shared tests that the Blood version passes already. Each PR adds more, and this list goes away with the
+# last one.
+BLOOD_TESTS := ^(TestHarness_.*|TestCLI_(WrongUsage|ClosedStderr)|TestModel_(InvalidAPIKey|BaseURL)|$\
+TestSettings_(FileErrors|Invalid|KeepsSecretOutOfError|PathWithoutUTF8|CheckedBeforeStdin|EmptyText|$\
+LimitOfZero|Workspace|MCPServers|UnknownTool|NotSupportedYet))$$
+
+.PHONY: build lint test check image test-image blood-build blood-lint blood-test blood-test-linux
 
 # Cargo runs inside rust/, because rust-toolchain.toml has no effect from outside.
 # --locked: fail if Cargo.lock doesn't match Cargo.toml, instead of changing it silently. After
@@ -39,3 +50,29 @@ test-image:
 		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" \
 		-v "$(CURDIR)/example:/example:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
 		--entrypoint /usr/libexec/catatonit/catatonit $(IMAGE) -- /agent-tests -test.count=1
+
+# "make check" doesn't need Blood, so these targets have to be run by name. Blood looks for package.blood
+# in the current folder.
+blood-build:
+	mkdir -p build
+	cd blood && $(BLOOD) build leanvik.main -o "$(BLOOD_BIN)"
+
+blood-lint:
+	cd blood && $(BLOOD) check
+	cd blood && $(BLOOD) lint
+
+blood-test: blood-build
+	cd blood && $(BLOOD) test
+	cd tests && LEANVIK_BIN="$(BLOOD_BIN)" go test -count=1 -run '$(BLOOD_TESTS)' .
+
+# The image build runs check, lint and the unit tests. Then the shared tests run inside the image, like in
+# test-image. --init removes finished programs, because this image has no init process of its own.
+blood-test-linux:
+	podman build --target build -t $(BLOOD_BUILD_IMAGE) blood
+	mkdir -p build
+	cd tests && CGO_ENABLED=0 GOOS=linux \
+		GOARCH=$$(podman image inspect --format '{{.Architecture}}' $(BLOOD_BUILD_IMAGE)) \
+		go test -c -o ../build/agent-tests .
+	podman run --rm --init --read-only --cap-drop=all --workdir /tmp \
+		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
+		--entrypoint /agent-tests $(BLOOD_BUILD_IMAGE) -test.count=1 -test.run '$(BLOOD_TESTS)'

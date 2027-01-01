@@ -1,0 +1,15 @@
+/// The lines for people on stderr.
+namespace leanvik
+
+/// Prints why the task failed, or what is wrong with the usage or the settings, as one line. Parts of the
+/// message can come from others, so line breaks and other control characters, which could change the
+/// terminal, become spaces.
+pub fn output.error(message: str) needs { std.sys.Stdio } {
+    let line = "error: "
+    for c in message.chars() {
+        let code: u32 = c
+        if code < 32 || (code >= 127 && code < 160) { line.push(" ") } else { std.text.push_char(mut line, c) }
+    }
+    // Ignores errors, also if nobody reads stderr any more.
+    std.sys.Stdio.eprintln(line)
+}

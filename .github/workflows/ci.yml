@@ -55,3 +55,19 @@ jobs:
 
       - run: make image
       - run: make test-image
+
+  blood:
+    # Only Linux x86-64. We run the tests on Linux arm64 by hand, see docs/blood-design.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tests/go.mod
+          cache: false
+
+      - run: make blood-test-linux
