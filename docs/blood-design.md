@@ -141,7 +141,7 @@ assigns commands to a PR by time, and it can't see errors that went to a log fil
 
 | | PR 1 | PR 2 | PR 3 | PR 4 | PR 5 |
 | --- | --- | --- | --- | --- | --- |
-| Commands that build or test | 15 | 13 | 22 | 21 | 8 |
+| Commands that build or test | 16 | 14 | 23 | 26 | 8 |
 | Refused by the compiler | 2 | 1 | 0 | 1 | 0 |
 
 **This comparison isn't fair, and we say so next to the numbers:**

@@ -44,12 +44,22 @@ def without_text(command):
     'ssh host "cd a && make test"'
     >>> without_text('"$BLOOD" check')
     '"$BLOOD" check'
+    >>> without_text('git commit -m "fix cargo test #15"')
+    'git commit -m '
+    >>> without_text('"$BLOOD" build leanvik.main -o "$BLOOD_BIN"')
+    '"$BLOOD" build leanvik.main -o "$BLOOD_BIN"'
     """
     command = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*?)^\s*\2$", "", command, flags=re.S | re.M)
-    command = re.sub(r"(^|\s)#.*", r"\1", command, flags=re.M)
-    if re.search(r"\bssh\b|\bsh -c\b", command):
-        return command
-    return re.sub(r"'[^']*\s[^']*'|\"[^\"]*\s[^\"]*\"", "", command)
+    shell_runs_text = re.search(r"\bssh\b|\bsh -c\b", command)
+
+    def keep(match):
+        part = match.group()
+        if part.startswith("#"):
+            return ""
+        return part if shell_runs_text or not re.search(r"\s", part) else ""
+
+    # One pass from left to right, so that a "#" in quotes is no comment, and a closing quote opens nothing.
+    return re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*"|(?<!\S)#.*""", keep, command)
 
 
 def merges():

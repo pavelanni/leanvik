@@ -64,6 +64,9 @@ The review found six problems. It also tried 2,700 broken inputs, without a cras
 - **We rejected two findings about the script.** One fix would have missed real errors, and the other problem can't
   happen with our commits.
 
+CodeRabbit then found two small mistakes in our fix of the script: it read a `#` in quotes as a comment, and it lost
+commands between two quoted parts. We fixed both, and corrected the table again. It found nothing in the Blood code.
+
 ## What the person decided
 
 - To fix the findings as the AI agent suggested, and to leave the two rejected ones.
