@@ -64,7 +64,7 @@ priv fn api_key() -> Option<str> needs { std.sys.Env } fails { Problem } {
     let text = bytes.to_str() catch { std.Malformed { .. } => fail Problem { text: "LLM_API_KEY isn't valid UTF-8" } }
     let key = std.text.trim_matches(text, " \t")
     for b in std.bytes.of_str(key) {
-        if b < 32 || b == 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
+        if b < 32 || b >= 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
     }
     if key.is_empty() { .None } else { .Some(key) }
 }

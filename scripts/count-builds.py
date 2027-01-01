@@ -5,7 +5,8 @@ Usage: scripts/count-builds.py LOG_FOLDER
 
 LOG_FOLDER has the session logs of Claude Code (*.jsonl). Each command belongs to the first commit on
 main after it, because the logs don't say which pull request they are for. Commands after the last
-commit are under "not merged yet". The output has only numbers and the subjects of commits, never
+commit are under "not merged yet". The numbers are approximate: refusals in a log file or in a command in
+the background are missing. The output has only numbers and the subjects of commits, never
 commands or other contents of the logs.
 """
 
@@ -24,10 +25,31 @@ LANGUAGES = {
         re.compile(r"error\[E\d+\]|could not compile"),
     ),
     "Blood": (
-        re.compile(r"(\bblood|\$B|\$BLOOD|\$\{BLOOD\}) (build|check|lint|test|run)\b|make blood-"),
+        re.compile(r"(\bblood|\$B|\$BLOOD|\$\{BLOOD\})[\"']? (build|check|lint|test|run)\b|make blood-"),
         re.compile(r"\] rejected|unsupported ownership|definition\(s\) refused"),
     ),
 }
+
+
+def without_text(command):
+    """Remove the parts of a shell command that are only text: here-documents, comments and quoted text.
+
+    Quoted text stays if it is one word, such as a path, or if a shell runs it. This is only approximate.
+
+    >>> without_text("cat > Makefile <<'E'\\ncargo test\\nE\\ncargo build")
+    'cat > Makefile \\ncargo build'
+    >>> without_text("git commit -m 'fix make test' # don't make test")
+    'git commit -m  '
+    >>> without_text('ssh host "cd a && make test"')
+    'ssh host "cd a && make test"'
+    >>> without_text('"$BLOOD" check')
+    '"$BLOOD" check'
+    """
+    command = re.sub(r"<<-?\s*(['\"]?)(\w+)\1(.*?)^\s*\2$", "", command, flags=re.S | re.M)
+    command = re.sub(r"(^|\s)#.*", r"\1", command, flags=re.M)
+    if re.search(r"\bssh\b|\bsh -c\b", command):
+        return command
+    return re.sub(r"'[^']*\s[^']*'|\"[^\"]*\s[^\"]*\"", "", command)
 
 
 def merges():
@@ -82,7 +104,7 @@ def main():
         for time, command, output in commands(path):
             subject = next((s for end, s in commits if time <= end), order[-1])
             for language, (builds, refused) in LANGUAGES.items():
-                if builds.search(command):
+                if builds.search(without_text(command)):
                     counts[subject, language][0] += 1
                     counts[subject, language][1] += bool(refused.search(output))
     for subject in order:

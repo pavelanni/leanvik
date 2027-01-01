@@ -31,6 +31,9 @@ priv const NOT_SUPPORTED_YET: [str; 9] = [
 /// The smallest limit for results. The markers at the end of a result need some of it.
 priv const MIN_RESULT_BYTES: u64 = 256
 
+/// The largest number of steps and of retries, as in the Rust version.
+priv const MAX_COUNT: u64 = 4294967295
+
 /// Reads the settings from a file. Errors start with the path.
 pub fn config.load(path: std.path.OsPath) -> config.Config needs { std.sys.Fs } fails { Problem } {
     try { config.read(path)? } catch { Problem { text } => fail Problem { text: "${path.to_str_lossy()}: $text" } }
@@ -80,7 +83,7 @@ pub fn config.parse(text: str) -> config.Config fails { Problem } {
         allowed_tools: top.texts("allowed_tools")? ?? [],
         workspace: top.string("workspace")? ?? ".",
         skills_dir: top.string("skills_dir")?,
-        max_steps: top.number("max_steps", 40, 1)?,
+        max_steps: top.count("max_steps", 40, 1)?,
         exec_timeout_seconds: top.number("exec_timeout_seconds", 120, 1)?,
         mcp_timeout_seconds: top.number("mcp_timeout_seconds", 120, 1)?,
         max_result_bytes: top.number("max_result_bytes", 32768, MIN_RESULT_BYTES)?,
@@ -89,7 +92,7 @@ pub fn config.parse(text: str) -> config.Config fails { Problem } {
             name: model.required("name")?,
             timeout_seconds: model.number("timeout_seconds", 300, 1)?,
             // 0 is useful here: no retries.
-            max_retries: model.number("max_retries", 5, 0)?,
+            max_retries: model.count("max_retries", 5, 0)?,
         },
     }
     if config.address_problem(settings.model.base_url) is .Some(problem) { fail model.problem("base_url", ": $problem") }
@@ -238,6 +241,13 @@ priv fn config.Section.number(s: config.Section, key: str, default: u64, min: u6
     let .Int(v) = value else { fail s.problem(key, " must be a whole number") }
     if v < 0 || v.to_u64() < min { fail s.problem(key, " must be at least $min") }
     v.to_u64()
+}
+
+/// A number of steps or retries, which can't be as large as a time or a size.
+priv fn config.Section.count(s: config.Section, key: str, default: u64, min: u64) -> u64 fails { Problem } {
+    let n = s.number(key, default, min)?
+    if n > MAX_COUNT { fail s.problem(key, " can be at most $MAX_COUNT") }
+    n
 }
 
 /// The line of a key, or of the first key or header below it. The values of `toml.parse` have no lines, so

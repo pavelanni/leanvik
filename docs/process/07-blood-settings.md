@@ -34,7 +34,9 @@ Task 0 was a small PR with bugs in the Rust version. The plan itself isn't publi
   tests. The messages were clear, and the program passed all tests soon after.
 - **Our numbers for Rust were too high.** The first count said that Rust's compiler had refused the code 4 times in
   PR 1 and 3 times in PR 4. Two of these in each PR were other errors, for example from our own agent. The script is
-  now in the repository, and the [table](../blood-design.md#comparison-with-rust) has the right numbers: 2 and 1.
+  now in the repository, and the [table](../blood-design.md#comparison-with-rust) has 2 and 1. After the review, the
+  number of builds went down too, because the script had counted text that only mentions a build. All these numbers
+  are approximate.
 - **The linter found code that we didn't need yet.** We had already written the function for warnings, but nothing
   uses it before the PR with retries and skills. We removed it.
 
@@ -49,16 +51,31 @@ Task 0 was a small PR with bugs in the Rust version. The plan itself isn't publi
 - **Four shared tests of the command line and the settings have to wait for the next PR,** because they need an
   answer from the model.
 
+## Review by a second AI model
+
+The review found six problems. It also tried 2,700 broken inputs, without a crash or a secret in an error.
+
+- **The program accepted a key with characters outside ASCII,** such as `é`. Rust refuses it. The AI agent had assumed,
+  without trying it, that Rust accepts it too.
+- **Very large numbers of steps and retries were accepted,** and Rust refuses them. Both cases are now in the shared
+  tests.
+- **The script that counts builds had two weak points.** It counted text, and it can't see every error. We fixed the
+  first one, and the design now names the second one.
+- **We rejected two findings about the script.** One fix would have missed real errors, and the other problem can't
+  happen with our commits.
+
 ## What the person decided
 
-Nothing new in this session. The decisions of the plan apply: the trial leaves the repository, and one AI agent
-writes everything before a second one reviews it.
+- To fix the findings as the AI agent suggested, and to leave the two rejected ones.
+- The decisions of the plan apply too: the trial leaves the repository, and one AI agent writes everything before a
+  second one reviews it.
 
 ## Time and tokens
 
 | Session | Working time | New input tokens | Cached input tokens | Output tokens |
 | --- | --- | --- | --- | --- |
-| Blood PR 1, without the review | 9 minutes | 199,824 | 3,294,683 | 35,806 |
+| Blood PR 1, with the fixes after the review | 13 minutes | 226,498 | 6,831,524 | 47,152 |
 
 The numbers come from the session logs of Claude Code, with the model Claude Opus 5.6. They are counted as in
-[PR 0](00-setup.md#time-and-tokens), until just before this page was written.
+[PR 0](00-setup.md#time-and-tokens), until just before this page was finished. The tokens of the second AI model aren't
+included.
