@@ -38,6 +38,16 @@ podman run --rm --userns=keep-id:uid=1001,gid=1001 \
 - **The API key.** Programs that `exec` starts don't get it in their environment, but every command can read
   it from `/proc`, and send it away. See "Security" in the [specification](../SPEC.md#left-out-on-purpose).
 
+## With the Blood version
+
+Build the image with `podman build -t leanvik-blood blood`, and write `leanvik-blood` in place of `leanvik` in the
+command. The options, settings and messages with a fixed format are the same.
+
+- **Use no real secrets with it,** because nobody has audited its TLS. Create a key only for the test, and revoke it
+  afterwards.
+- **The model server needs TLS 1.3** or plain HTTP. With only TLS 1.2, every request fails.
+- There are a few more [differences](blood-design.md#known-differences), mostly for unusual input.
+
 ## Your own task
 
 1. Create a folder with `config/agent.toml`, best as a copy of the example, and a folder `work` with the files

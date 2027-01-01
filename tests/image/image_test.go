@@ -198,7 +198,7 @@ func TestImage_WorksWithDocumentedOptions(t *testing.T) {
 
 func TestImage_HasOnlyTheProgram(t *testing.T) {
 	t.Parallel()
-	got := shell(t, `command -v leanvik; command -v cargo rustc cc; ls -A /work; ls -d /src; true`)
+	got := shell(t, `command -v leanvik; command -v cargo rustc cc blood clang lld git; ls -A /work; ls -d /src; true`)
 	if want := "/usr/local/bin/leanvik"; got != want {
 		t.Errorf("got %q, want only %q", got, want)
 	}

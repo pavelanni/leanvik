@@ -165,12 +165,37 @@ func TestR09_ExecCutsLargeOutput(t *testing.T) {
 	}
 }
 
+// continueAgent sends SIGCONT again and again to the agent whose process ID a command wrote into this file. It ends
+// with the test. A program in the background of the command can't do this: the agent may still stop it, because it
+// has several threads and SIGSTOP doesn't reach all of them at once.
+func continueAgent(t *testing.T, file string) {
+	t.Helper()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
+			text, err := os.ReadFile(file) //nolint:gosec // our own folder
+			if err != nil {
+				continue // No command has run yet.
+			}
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(text))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGCONT) // An error means that the agent has ended.
+			}
+		}
+	}()
+	t.Cleanup(func() { close(done); <-stopped })
+}
+
 // The shell can end while its last output is still in the pipe. To get this often, the command pauses the
-// agent, and a program in the background continues it after the shell has ended. One call can still work by
-// chance, so there are 8.
+// agent, and the test continues it after the shell has ended. One call can still work by chance, so there are 8.
 func TestR07_ExecKeepsLastOutput(t *testing.T) {
-	// It continues the agent several times, because on a slow computer, the first time can be before the pause.
-	const pause = "(for i in 1 2 3 4 5 6 7 8 9; do sleep 0.2; kill -CONT $PPID; done) >/dev/null 2>&1 & kill -STOP $PPID; "
+	const pause = "echo $PPID >pid; kill -STOP $PPID; "
 	for name, tt := range map[string]struct{ command, want string }{
 		"one line": {"echo hi", "hi\n"},
 		// Still fits into the pipe, but the agent may need several reads for it.
@@ -182,7 +207,9 @@ func TestR07_ExecKeepsLastOutput(t *testing.T) {
 				calls = append(calls, toolCall{strconv.Itoa(i), "exec", args(map[string]any{"command": pause + tt.command})})
 			}
 			m := newMockModel(t, toolReply(calls...), textReply("done"))
-			config := "max_result_bytes = 100000\n" + workspaceConfig(m, t.TempDir(), "exec")
+			workspace := t.TempDir()
+			continueAgent(t, filepath.Join(workspace, "pid"))
+			config := "max_result_bytes = 100000\n" + workspaceConfig(m, workspace, "exec")
 			wantAnswer(t, runWithConfig(t, config), "done\n")
 			for _, got := range toolResults(t, m.request(t, 1)) {
 				if want := tt.want + "[exit code: 0]"; got.text != want {

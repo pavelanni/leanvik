@@ -12,9 +12,9 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > skills and files that you trust, and don't give it access to secrets or data that you can't afford to
 > lose or leak.
 
-**Status on 2026-12-30:** this is the first version to share, in Rust. The agent works on a task with the
-tools `exec`, `read_file` and `write_file`, and it can use skills. Support for MCP servers comes next. An AI
-agent wrote most of the code, see [How it is built](#how-it-is-built).
+**Status on 2027-01-01:** there are two versions, one in Rust and one in Blood. They pass the same tests. The agent
+works on a task with the tools `exec`, `read_file` and `write_file`, and it can use skills. Support for MCP servers
+comes next. An AI agent wrote most of the code, see [How it is built](#how-it-is-built).
 
 ## Why this project exists
 
@@ -54,8 +54,8 @@ audit logs. If you need a lean runtime for more than a demo, look at Tarvik firs
 
 ## How it is built
 
-- **Specification first:** the rules describe behavior, not a language, so that other languages can
-  follow later. Each language gets its own folder, starting with `rust/`.
+- **Specification first:** the rules describe behavior, not a language. Each language has its own folder, `rust/`
+  and `blood/`.
 - **One set of tests:** the tests run the finished program from outside, so they work for all
   languages.
 - **The process is part of the demo:** we record the prompts, the mistakes, the decisions that a
@@ -71,7 +71,7 @@ same tests:
 
 | Scope | Rust | Blood |
 | --- | --- | --- |
-| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | [Started](docs/blood-design.md) |
+| 0.1: tools for commands and files, skills | `rust/v0.1.0`, `quay.io/panni/leanvik-rust:0.1.0` | Finished, [build it yourself](#the-blood-version) |
 | 0.2: also MCP servers | Planned | Planned |
 
 The [specification](SPEC.md#versions) has the rules.
@@ -131,6 +131,25 @@ results.
 [Running Leanvik](docs/running.md) explains the options of the command, how to use your own tasks and skills,
 and what to do if something doesn't work.
 
+## The Blood version
+
+[Blood](https://github.com/anomalyco/blood) is a new language, still before its first stable release. This version
+shows that the specification works for more than one language. We compared both in
+[its last process page](docs/process/11-blood-image.md), and the [design](docs/blood-design.md) has the known
+differences.
+
+> [!WARNING]
+> **Use no real secrets with the Blood version.** Nobody has audited its TLS. If your model server needs a key, create
+> one only for the test, and revoke it afterwards.
+
+There is no published image yet. Build it, and use it in place of `leanvik` in the steps above:
+
+```bash
+podman build -t leanvik-blood blood
+```
+
+It accepts only model servers with TLS 1.3, or with plain HTTP.
+
 ## Build and test the code
 
 You need [rustup](https://rustup.rs/), Go 1.27.5 and
@@ -143,6 +162,9 @@ make check
 It builds the program and runs the same checks as CI, except for the image. For that, run
 `make image test-image`, which needs Podman. The first run downloads the Rust version that
 `rust/rust-toolchain.toml` names.
+
+The Blood version needs Blood 0.0.29, exactly this release, in `~/.blood/bin/blood`. Then run `make blood-lint
+blood-test`. Without Blood, `make blood-test-linux` does the same in a container.
 
 If you also have Rust from Homebrew, `~/.cargo/bin` must come first in your `PATH`. Otherwise the
 pinned version is ignored without a warning. `which cargo` shows which one you use.
@@ -162,6 +184,15 @@ The Rust version uses few crates, and each one needs a reason:
 | `yaml-rust2` | Reads the header of a skill. YAML has too many ways to write a text for a parser by hand |
 
 These crates need others, about 110 in total on macOS. Most of them came with HTTP and TLS.
+
+The Blood version uses only packages that come with Blood. JSON, processes and signals are in its standard library:
+
+| Package | Why |
+| --- | --- |
+| `http` | Requests to the model |
+| `tls`, `tls.awslc` | TLS. The second one has AWS-LC, a C library, as a compiled archive |
+| `toml` | Reads the format of the settings file |
+| `yaml` | Reads the header of a skill |
 
 ## License
 

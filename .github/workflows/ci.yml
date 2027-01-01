@@ -70,4 +70,6 @@ jobs:
           go-version-file: tests/go.mod
           cache: false
 
-      - run: make blood-test-linux
+      - run: make blood-waits
+      - run: make image IMAGE=localhost/leanvik-blood IMAGE_DIR=blood
+      - run: make test-image IMAGE=localhost/leanvik-blood
