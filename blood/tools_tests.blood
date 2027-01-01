@@ -1,0 +1,15 @@
+namespace leanvik
+
+test "tools: a result that fits stays as it is" {
+    assert cut("abc", 20) == "abc"
+    assert cut("aaaaaaaaaaaaaaaaaaaa", 20) == "aaaaaaaaaaaaaaaaaaaa"
+}
+
+test "tools: the marker counts for the limit" {
+    assert cut("aaaaaaaaaaaaaaaaaaaaa", 20) == "aaaaaaaa\n[truncated]"
+}
+
+test "tools: the cut is before a character" {
+    // Each "é" has 2 bytes, so byte 8 is in the middle of one.
+    assert cut("aéééééééééééééééééééé", 20) == "aééé\n[truncated]"
+}

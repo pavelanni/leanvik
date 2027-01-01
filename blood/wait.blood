@@ -1,0 +1,152 @@
+/// Signals, and everything that waits. No other file calls a function of Blood that waits, because each wait here ends
+/// when a signal comes. `make blood-lint` checks this.
+namespace leanvik
+
+/// How long the task has after a signal to stop in the usual way.
+priv const GRACE_NS: u64 = 1_000_000_000
+/// How long the last lines may take after that.
+priv const REPORT_NS: u64 = 200_000_000
+/// How much of a body we read at once.
+priv const CHUNK_BYTES: u64 = 65_536
+
+priv const SIGNAL_TOKEN: std.sys.Token = std.sys.Token { raw: 1 }
+priv const WAKE_TOKEN: std.sys.Token = std.sys.Token { raw: 2 }
+
+/// A signal stopped the task. Whoever gets this returns at once.
+@derive(Copy)
+pub struct Stopped {}
+
+/// Status, headers and body of an answer.
+pub struct wait.Reply {
+    pub status: u16,
+    pub headers: http.ClientHeaders,
+    pub body: Vec<u8>,
+    /// Why the body isn't complete.
+    pub broken: Option<http.ClientError>,
+}
+
+/// Starts to watch for SIGINT and SIGTERM. Call this before any task exists, because on Linux the threads of the tasks
+/// have to inherit the blocked signals.
+pub fn wait.watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { std.sys.IoError } {
+    std.sys.Signals.open([.Int, .Term])?
+}
+
+pub fn wait.close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals } { signals.close() ?? () }
+
+/// Runs `work` in a task, while this thread waits for signals. Returns the error if the work failed.
+///
+/// After the first signal, it cancels the task. The task can't always react, for example while nobody reads our output, or
+/// while the system looks up a name. So after a moment, this ends the program itself, and `report` prints why.
+pub fn wait.with_signals(
+    signals: std.sys.SignalWatcher,
+    work: () -> Option<str>,
+    report: (str) -> (),
+) -> Option<str>
+    needs { std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) ?? ()
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+        std.sys.Poll.register_fd(mut poller, fd, SIGNAL_TOKEN, std.sys.Interest.of(.Readable))?
+    }
+    let waker = poller.waker(WAKE_TOKEN)?
+    defer std.sys.Waker.release(move waker)
+    let done = std.sync.Atomic.new(false)
+    scope {
+        let token = std.tasks.scope_token()
+        let running = fork {
+            let error = work()
+            done.store(true, .Release)
+            waker.wake()
+            error
+        }
+        let stopped_by: Option<str> = .None
+        let deadline: u64 = 0
+        let events: Vec<std.sys.PollEvent> = []
+        while !done.load(.Acquire) {
+            let left: Option<u64> = .None
+            if stopped_by is .Some(name) {
+                let now = std.sys.Clock.now()
+                if now >= deadline { give_up(mut poller, waker, name, report) }
+                left = .Some(std.u64.saturating_sub(deadline, now))
+            }
+            let _woken: Option<u64> = try std.sys.Poll.wait(mut poller, mut events, left)
+            let signal: Option<std.sys.Signal> = std.sys.Signals.try_recv(signals) catch {
+                std.sys.IoError { .. } => .None
+            }
+            if signal is .Some(kind) {
+                if stopped_by.is_none() {
+                    stopped_by = .Some(if kind is .Int { "SIGINT" } else { "SIGTERM" })
+                    deadline = std.sys.Clock.now() + GRACE_NS
+                    token.cancel()
+                }
+            }
+        }
+        let error = std.tasks.Task.join_ok(move running)
+        // Without an error, the whole answer was printed in spite of the signal, so the task is done.
+        if error.is_some() {
+            if stopped_by is .Some(name) { return .Some("stopped by $name") }
+        }
+        error
+    }
+}
+
+/// Prints the last lines and ends the program. Printing happens in a task, because it never ends if stderr is a pipe that
+/// nobody reads.
+priv fn give_up(mut poller: std.sys.Poller, waker: std.sys.Waker, signal: str, report: (str) -> ())
+    needs { std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks }
+{
+    let printed = std.sync.Atomic.new(false)
+    scope {
+        let printing = fork {
+            report("stopped by $signal")
+            printed.store(true, .Release)
+            waker.wake()
+        }
+        let deadline = std.sys.Clock.now() + REPORT_NS
+        let events: Vec<std.sys.PollEvent> = []
+        while !printed.load(.Acquire) {
+            let now = std.sys.Clock.now()
+            if now >= deadline { break }
+            let _woken: Option<u64> = try std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now))
+        }
+        std.sys.Process.exit(EXIT_FAILED)
+        std.tasks.Task.join_ok(move printing)
+    }
+}
+
+/// Ends the task here if a signal came.
+pub fn wait.check() fails { Stopped } {
+    if std.tasks.scope_cancelled() { fail Stopped {} }
+}
+
+/// Sends a request and reads the whole answer. If only the body fails, the reply still has the status.
+pub fn wait.request(request: http.ClientRequest) -> wait.Reply
+    needs { http.Client }
+    fails { http.ClientError, Stopped }
+{
+    wait.check()?
+    let opened = http.Client.open(request) catch {
+        e => {
+            wait.check()?
+            fail e
+        }
+    }
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    let body: Vec<u8> = []
+    let broken: Option<http.ClientError> = .None
+    while true {
+        let chunk = http.Client.read_body(mut handle, CHUNK_BYTES) catch {
+            e => {
+                broken = .Some(e)
+                break
+            }
+        }
+        body.append_copy(chunk.data)
+        if chunk.done { break }
+    }
+    http.Client.close_body_quiet(move handle)
+    wait.check()?
+    wait.Reply { status: status, headers: headers, body: body, broken: broken }
+}

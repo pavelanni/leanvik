@@ -1,0 +1,25 @@
+namespace leanvik
+
+test "model: the key is hidden in every form" {
+    let key = r#"a/b"c\d"#
+    for text in [
+        r#"a/b"c\d"#,
+        r#"a\/b\"c\\d"#,
+        r"\u0061\u002F\u0062\u0022\u0063\u005c\u0064",
+    ] {
+        assert model.hide("é $text é", key) == "é [key] é"
+    }
+    // The only control character that a header can have.
+    assert model.hide(r"a\tb a\u0009b", "a\tb") == "[key] [key]"
+    for text in ["a/b", r"a\u002", r"a\u00é", "\\", "é"] {
+        assert model.hide(text, key) == text
+    }
+}
+
+test "model: an error about a wrong answer shows only the wrong value" {
+    // A server could return the key in parts, and then we wouldn't find it.
+    let object = std.json.Value.parse(r#"{"a":"secret","b":1}"#)?
+    assert wrong_format("choices", object, "a list").text == "the answer has the wrong format: choices must be a list, not an object"
+    assert wrong_format("choices", std.json.Value.parse("\"busy\"")?, "a list").text ==
+        "the answer has the wrong format: choices must be a list, not \"busy\""
+}

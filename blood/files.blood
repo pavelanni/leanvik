@@ -1,0 +1,193 @@
+/// The tools for files. They stay inside the workspace.
+namespace leanvik
+
+/// The space at the end of a page for both markers. With the largest offset, they need 52 bytes.
+priv const MARKER_BYTES: u64 = 64
+/// How much of a file we read at once.
+priv const BLOCK_BYTES: u64 = 65_536
+/// The permissions of a new file, less what the umask forbids: read and write for everyone, as for other programs.
+priv const NEW_FILE_MODE: u32 = 438
+
+pub const READ_FILE: str = r#"{"name":"read_file","description":"Read a text file in the workspace. Large files come in pages: the last line of a result says how to get the next page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Path of the file, absolute or relative to the workspace"},"offset":{"type":"integer","minimum":1,"description":"First line to read, starting at 1"},"limit":{"type":"integer","minimum":1,"description":"Largest number of lines to read"}},"required":["path"],"additionalProperties":false}}"#
+pub const WRITE_FILE: str = r#"{"name":"write_file","description":"Write a text file in the workspace. Replaces an existing file and creates missing folders.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Path of the file, relative to the workspace"},"content":{"type":"string","description":"The complete new content"}},"required":["path","content"],"additionalProperties":false}}"#
+
+/// The part of a file that is read but not used yet.
+priv struct Block { bytes: std.bytes.Bytes, at: u64 }
+
+/// Returns one page of a file, with at most `max` bytes including the markers. Never has more than one page and one block
+/// in memory, however large the file or a line is.
+pub fn files.read(workspace: str, path: str, offset: u64, limit: u64, max: u64) -> str
+    needs { std.sys.Fs }
+    fails { Problem }
+{
+    if offset == 0 || limit == 0 { fail Problem { text: "offset and limit must be at least 1" } }
+    let resolved = files.resolve(workspace, path)?
+    check_regular(resolved, path)?
+    let fd = std.sys.Fs.open(resolved, .Read) catch { std.sys.IoError { kind, .. } => fail in_path(path, kind) }
+    defer std.sys.Fs.close_quiet(move fd)
+    read_page(fd, path, offset, limit, max)?
+}
+
+priv fn read_page(fd: std.os.Fd, path: str, offset: u64, limit: u64, max: u64) -> str
+    needs { std.sys.Fs }
+    fails { Problem }
+{
+    let block = Block { bytes: std.bytes.Bytes.new(), at: 0 }
+    for line in 1..offset {
+        if !skip_line(fd, path, mut block)? { fail after_end(path, line - 1) }
+    }
+    if offset > 1 && !fill(fd, path, mut block)? { fail after_end(path, offset - 1) }
+
+    let room = std.u64.saturating_sub(max, MARKER_BYTES)
+    let page = ""
+    let truncated = false
+    let next = offset
+    while next - offset < limit {
+        let left = std.u64.saturating_sub(room, page.len())
+        // A little more than fits: enough to see that it doesn't fit, and to have the whole character at the cut.
+        let bytes = take_line(fd, path, mut block, left + 4)?
+        if bytes.is_empty() { return page }
+        // Measured after this step, because the replacement for a wrong byte is longer than the byte.
+        let line = std.text.from_utf8_lossy(bytes.view_of())
+        // If only the line break of the first line is over, it can use the space for the markers.
+        let only_line_break = page.is_empty() && line.len() == left + 1 && line.ends_with("\n")
+        if line.len() <= left || only_line_break {
+            page.push(line)
+            next += 1
+            continue
+        }
+        // The line doesn't fit, so the next page starts with it. But if it is alone on this page, it doesn't fit on any
+        // page, so cut it.
+        if page.is_empty() {
+            page.push(line[0..line.floor_char_boundary(left)])
+            truncated = true
+            next += 1
+            if bytes.byte(bytes.len() - 1) != '\n' { skip_line(fd, path, mut block)? }
+        }
+        break
+    }
+
+    if truncated { page.push("\n$TRUNCATED") }
+    // A line that didn't fit is already read, so there is more, even if nothing comes after it.
+    let line_left = !truncated && next - offset < limit
+    if line_left || fill(fd, path, mut block)? {
+        if !page.ends_with("\n") { page.push("\n") }
+        page.push("[next page: offset=$next]")
+    }
+    page
+}
+
+/// Reads the next block if this one is used up. False means the end of the file.
+priv fn fill(fd: std.os.Fd, path: str, mut block: Block) -> bool needs { std.sys.Fs } fails { Problem } {
+    if block.at < block.bytes.len() { return true }
+    block.bytes.clear()
+    block.at = 0
+    let size = std.sys.Fs.read_some_max(fd, mut block.bytes, BLOCK_BYTES) catch {
+        std.sys.IoError { kind, .. } => fail in_path(path, kind)
+    }
+    size > 0
+}
+
+/// Goes to the start of the next line. False means that there was no line any more.
+priv fn skip_line(fd: std.os.Fd, path: str, mut block: Block) -> bool needs { std.sys.Fs } fails { Problem } {
+    let found = false
+    while fill(fd, path, mut block)? {
+        found = true
+        let end = block.bytes.len()
+        let at = std.bytes.find_byte(block.bytes.view_of(), block.at, end, '\n')
+        if at < end {
+            block.at = at + 1
+            break
+        }
+        block.at = end
+    }
+    found
+}
+
+/// Returns the rest of the line with its line break, but at most `max` bytes.
+priv fn take_line(fd: std.os.Fd, path: str, mut block: Block, max: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs }
+    fails { Problem }
+{
+    let line = std.bytes.Bytes.new()
+    while line.len() < max && fill(fd, path, mut block)? {
+        let end = std.num.min(block.bytes.len(), block.at + (max - line.len()))
+        let at = std.bytes.find_byte(block.bytes.view_of(), block.at, end, '\n')
+        let stop = if at < end { at + 1 } else { end }
+        line.push_bytes(block.bytes.view_range(block.at, stop))
+        block.at = stop
+        if at < end { break }
+    }
+    line
+}
+
+pub fn files.write(workspace: str, path: str, content: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let resolved = files.resolve(workspace, path)?
+    try {
+        if std.sys.Fs.exists(resolved)? { check_regular(resolved, path)? }
+        if std.path.parent_view(resolved) is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
+        // Not Fs.write, which puts a new file in the place of the old one. Other names of the old file (hard links)
+        // would keep the old text.
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(resolved), .Truncate, NEW_FILE_MODE)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(content))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail in_path(path, kind)
+        Problem { text } => fail Problem { text: text }
+    }
+    "wrote ${content.len()} bytes to $path"
+}
+
+/// Refuses everything that isn't a file, before we open it. Opening a named pipe would wait until another program opens
+/// it too.
+priv fn check_regular(resolved: str, path: str) needs { std.sys.Fs } fails { Problem } {
+    let stat = std.sys.Fs.lstat(resolved) catch { std.sys.IoError { kind, .. } => fail in_path(path, kind) }
+    if stat.kind != .File { fail Problem { text: "$path: not a regular file" } }
+}
+
+/// Turns a path from the model into a path without symbolic links, and refuses it if it is outside of the workspace. The
+/// file itself doesn't have to exist. The workspace must be an absolute path without links. A relative path starts there.
+///
+/// `Fs.resolve` alone isn't enough, because it doesn't say if it went through a link without a target.
+pub fn files.resolve(workspace: str, path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    if path.is_empty() { fail Problem { text: "the path is empty" } }
+    // An absolute path starts at "/".
+    let resolved = if path.starts_with("/") { "/" } else { workspace.clone() }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            // Right also after a link, because the link is already replaced by its target.
+            resolved = std.path.parent(resolved) ?? "/"
+            continue
+        }
+        let next = if resolved == "/" { "/$part" } else { "$resolved/$part" }
+        let there = try { std.sys.Fs.lstat(next)?; true } catch {
+            // Nothing is there, so it can't be a link.
+            std.sys.IoError { kind: .NotFound, .. } => false
+            std.sys.IoError { kind, .. } => fail in_path(path, kind)
+        }
+        if there {
+            next = try {
+                let target = std.sys.Fs.resolve(next)?
+                // `resolve` also accepts a link without a target, and writing would create the target.
+                std.sys.Fs.lstat(target)?
+                target
+            } catch { std.sys.IoError { kind, .. } => fail in_path(path, kind) }
+        }
+        resolved = next
+    }
+    if !is_inside(resolved, workspace) { fail Problem { text: "$path: outside of the workspace" } }
+    resolved
+}
+
+/// Compares whole names, so "/work2" isn't inside "/work".
+priv fn is_inside(path: str, folder: str) -> bool {
+    path == folder || folder == "/" || path.starts_with("$folder/")
+}
+
+priv fn in_path(path: str, kind: std.sys.IoKind) -> Problem { Problem { text: "$path: $kind" } }
+
+priv fn after_end(path: str, lines: u64) -> Problem {
+    let word = if lines == 1 { "line" } else { "lines" }
+    Problem { text: "$path: offset is after the end, the file has $lines $word" }
+}

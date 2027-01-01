@@ -1,6 +1,8 @@
 /// The command line.
 namespace leanvik
 
+/// Exit code for a task that failed.
+pub const EXIT_FAILED: u8 = 1
 /// Exit code for wrong usage or settings.
 pub const EXIT_USAGE: u8 = 2
 
@@ -11,21 +13,64 @@ priv struct Args {
     task: str,
 }
 
+/// Everything that the agent needs for its task.
+priv struct Prepared { settings: config.Config, offered: tools.Tools, key: Option<str>, task: str }
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        try { prepare()? } catch { Problem { text } => output.error(text) }
-        EXIT_USAGE
+        let prepared = prepare() catch {
+            Problem { text } => {
+                output.error(text)
+                return EXIT_USAGE
+            }
+        }
+        let signals = wait.watch_signals() catch { std.sys.IoError { kind, .. } => return cannot_watch(kind) }
+        defer wait.close_signals(move signals)
+        provide {
+            std.tasks.PoolTasks, http.DnsLookup, tls.awslc.Sys, tls.awslc.Live,
+            http.Client.Reactor(model.http_settings()),
+        } {
+            run(prepared, signals)
+        }
     }
 }
 
+/// Without signals, nobody could stop the agent in the usual way, so it doesn't start.
+priv fn cannot_watch(kind: std.sys.IoKind) -> u8 needs { std.sys.Stdio } {
+    output.error("waiting for signals: $kind")
+    output.total(agent.no_progress(), 0)
+    EXIT_FAILED
+}
+
+/// Works on the task in a task of its own, and prints how it ended.
+priv fn run(prepared: Prepared, signals: std.sys.SignalWatcher) -> u8
+    needs { http.Client, std.sys.Host, std.tasks.Tasks }
+{
+    let started = std.sys.Clock.now()
+    let progress = agent.no_progress()
+    let error = wait.with_signals(
+        signals,
+        { => agent.run(prepared.settings, prepared.offered, prepared.key, prepared.task, progress) },
+        { text => print_end(.Some(text.clone()), progress, started) },
+    ) catch { std.sys.IoError { kind, .. } => return cannot_watch(kind) }
+    print_end(error, progress, started)
+    if error.is_some() { EXIT_FAILED } else { 0 }
+}
+
+priv fn print_end(error: Option<str>, progress: agent.Progress, started: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    if error is .Some(text) { output.error(text) }
+    output.total(progress, std.sys.Clock.now() - started)
+}
+
 /// Reads and checks everything that the agent needs. An error means wrong usage or settings.
-priv fn prepare() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem } {
+priv fn prepare() -> Prepared needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem } {
     let args = parse_args(std.os.args_bytes())?
-    config.load(args.config)?
-    api_key()?
+    let settings = config.load(args.config)?
+    let offered = tools.prepare(settings)?
+    let key = api_key()?
     // Last, so that wrong settings are reported without waiting for stdin.
-    read_task(args.task)?
-    fail Problem { text: "this version can't run tasks yet" }
+    let task = read_task(args.task)?
+    Prepared { settings: settings, offered: offered, key: key, task: task }
 }
 
 /// Reads `--config <file>` and the task, in any order. The path can have any bytes, the task must be UTF-8.
@@ -64,7 +109,7 @@ priv fn api_key() -> Option<str> needs { std.sys.Env } fails { Problem } {
     let text = bytes.to_str() catch { std.Malformed { .. } => fail Problem { text: "LLM_API_KEY isn't valid UTF-8" } }
     let key = std.text.trim_matches(text, " \t")
     for b in std.bytes.of_str(key) {
-        if b < 32 || b >= 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
+        if (b < 32 && b != '\t') || b >= 127 { fail Problem { text: "LLM_API_KEY has a character that can't be in a header" } }
     }
     if key.is_empty() { .None } else { .Some(key) }
 }

@@ -13,3 +13,35 @@ pub fn output.error(message: str) needs { std.sys.Stdio } {
     // Ignores errors, also if nobody reads stderr any more.
     std.sys.Stdio.eprintln(line)
 }
+
+/// How many characters of a tool's name we print.
+priv const MAX_NAME_CHARS: u64 = 100
+
+/// Prints the line about a tool call. The model writes the name, so it could have a line break and look like a line of
+/// ours.
+pub fn output.tool(step: u64, name: str, ns: u64, result: tools.Result) needs { std.sys.Stdio } {
+    let shown = ""
+    for c in first_chars(name, MAX_NAME_CHARS).chars() {
+        let code: u32 = c
+        if code > 32 && code < 127 { std.text.push_char(mut shown, c) } else { shown.push("?") }
+    }
+    if shown.is_empty() { shown.push("?") }
+    let status = if result.failed { "error" } else { "ok" }
+    std.sys.Stdio.eprintln(
+        "step=$step tool=$shown seconds=${output.seconds(ns)} bytes=${result.text.len()} status=$status",
+    )
+}
+
+/// Prints the last line on stderr.
+pub fn output.total(progress: agent.Progress, ns: u64) needs { std.sys.Stdio } {
+    let input = progress.input_tokens.load(.Relaxed)
+    let tokens = "input_tokens=$input output_tokens=${progress.output_tokens.load(.Relaxed)}"
+    std.sys.Stdio.eprintln("total steps=${progress.steps.load(.Relaxed)} $tokens seconds=${output.seconds(ns)}")
+}
+
+/// Seconds with two digits after the point.
+priv fn output.seconds(ns: u64) -> str {
+    let hundredths = (ns + 5_000_000) / 10_000_000
+    let rest = hundredths % 100
+    "${hundredths / 100}.${if rest < 10 { "0" } else { "" }}$rest"
+}

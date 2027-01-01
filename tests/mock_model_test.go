@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -40,6 +41,7 @@ type mockModel struct {
 	mu       sync.Mutex
 	replies  []reply
 	received []request
+	halfSent atomic.Bool // A reply with hang has sent its status and body, and now waits.
 }
 
 // newMockModel starts a server for this test. The test fails if the agent sends more requests than
@@ -105,6 +107,7 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 	_, _ = io.WriteString(w, next.body)
 	if next.hang > 0 {
 		_ = http.NewResponseController(w).Flush() // Otherwise, the agent wouldn't get the status before the end.
+		m.halfSent.Store(true)
 		select {
 		case <-time.After(next.hang):
 		case <-r.Context().Done():
