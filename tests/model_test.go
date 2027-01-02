@@ -360,6 +360,15 @@ func TestR23_LargeAnswer(t *testing.T) {
 	wantStopsReading(t, started)
 }
 
+// The last byte comes together with the end of the answer.
+func TestR23_LargeAnswerAtOnce(t *testing.T) {
+	large := textReply("42")
+	large.body += strings.Repeat(" ", maxAnswer+1-len(large.body))
+	large.close = true
+	m := newMockModel(t, large)
+	wantTaskError(t, runWithConfig(t, m.config("")), "16 MiB")
+}
+
 func TestR23_LargestAnswer(t *testing.T) {
 	largest := textReply("42")
 	largest.size = maxAnswer
@@ -388,6 +397,9 @@ func TestR23_LargeError(t *testing.T) {
 		"status 200":           {[]reply{withStatus200}, "200"},
 		"status 200, long":     {[]reply{openAIError(200, "unwanted "+strings.Repeat(key, 5000))}, "200"},
 		"status 200, no error": {[]reply{{body: `{"choices": "unwanted ` + strings.Repeat(key, 5000) + `"}`}}, "200"},
+		"status 200, deeper":   {[]reply{{body: `{"choices": ["unwanted ` + strings.Repeat(key, 5000) + `"]}`}}, "200"},
+		"status 200, not JSON": {[]reply{{body: "unwanted " + strings.Repeat(key, 5000)}}, "200"},
+		"status 200, empty":    {[]reply{{body: `{"choices": []}`, size: maxError + 1}}, "200"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

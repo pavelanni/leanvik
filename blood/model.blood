@@ -191,26 +191,24 @@ priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec
     }
     if reply.broken is .Some(error) { fail model.failure(error) }
     if reply.too_large { fail model.Failure.Permanent { text: "the answer is larger than 16 MiB" } }
-    model.parse(status, reply.body, messages.len()) catch {
+    model.parse(reply.body, messages.len()) catch {
         Problem { text } => {
-            // The error about a wrong format can have a long text from the answer.
-            let too_large = reply.body.len() > MAX_ERROR_BYTES && text.len() > MAX_ERROR_BYTES
-            fail model.Failure.Permanent { text: if too_large { "$status: $TOO_LARGE_ERROR" } else { text } }
+            // The text can have a part of the answer, so the limit for errors applies.
+            let too_large = reply.body.len() > MAX_ERROR_BYTES
+            let status_only = "$status: the answer isn't valid, and too large to show a part of it"
+            fail model.Failure.Permanent { text: if too_large { status_only } else { text } }
         }
     }
 }
 
 /// Reads the answer from the body of a response. `messages` is the number of messages so far.
-priv fn model.parse(status: str, body: [u8], messages: u64) -> model.Answer fails { Problem } {
+priv fn model.parse(body: [u8], messages: u64) -> model.Answer fails { Problem } {
     let json = std.json.Value.parse_bytes(body) catch {
         bad => fail Problem { text: "the answer isn't JSON: ${bad.format()}" }
     }
     // Some servers send an error with status 200.
     if json.get_view("error") is .Some(error) {
-        if !error.is_null() {
-            let too_large = body.len() > MAX_ERROR_BYTES
-            fail Problem { text: if too_large { "$status: $TOO_LARGE_ERROR" } else { model.error_text(body) } }
-        }
+        if !error.is_null() { fail Problem { text: model.error_text(body) } }
     }
     if !json.is_object() { fail wrong_format("it", json, "an object") }
     let .Some(choices) = json.get_view("choices") else { fail missing("choices") }

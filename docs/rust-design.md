@@ -145,8 +145,9 @@ How they work **(proposed)**:
 - The names start with the rule, for example `TestR05_RunsAllToolCallsInOrder`.
 - The mock model server returns prepared answers in order and records the requests. A test checks
   both what the agent printed and what it sent.
-- The mock servers use only the standard library. The MCP server for the tests uses the official Go SDK, in a Go
-  module of its own, because it found a bug in Blood's client. Broken MCP servers are written by hand.
+- The mock servers use only the standard library, with one exception that comes with MCP in version 0.2: an MCP server
+  with the official Go SDK, in a Go module of its own. In the trial, it found a bug in Blood's client. Broken MCP
+  servers will be written by hand.
 - Tests of the agent's time limits use limits of 1 or 2 seconds, because the settings are whole
   seconds. Tests of the Go helpers can use shorter ones.
 

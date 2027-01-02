@@ -50,6 +50,11 @@ type mockModel struct {
 // there are replies, or fewer.
 func newMockModel(t *testing.T, replies ...reply) *mockModel {
 	t.Helper()
+	for _, r := range replies {
+		if r.close && r.size > 0 {
+			t.Fatal("a reply with close can't have a size")
+		}
+	}
 	m := &mockModel{replies: replies}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.serve(t, w, r)
