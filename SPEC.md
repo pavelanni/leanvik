@@ -260,7 +260,7 @@ Each rule is one test or more.
 - **R9 Large results:** every tool result is limited. The model learns that something is missing.
 - **R10 Limits:** after the maximum number of steps, stop with a clear error and exit code 1. Do the
   same if the model server refuses a request because the context is full, and show the server's
-  message.
+  message, if it isn't too large (R23).
 
 ### Commands and files
 
@@ -336,7 +336,8 @@ error: MCP server crm: no answer after 120 seconds
   at most 64 KiB. For a larger one, the agent shows only the status and no part of the text, because a cut could
   leave a part of the key. Details:
   - The status of a large error counts as in R1, so the agent can still repeat the request.
-  - An error with status 200 can have at most 64 KiB too.
+  - If an answer with status 200 has an error in it, the whole answer can have at most 64 KiB too. The same applies
+    if the agent would show a longer text from an answer with the wrong format.
 
 ## Lessons behind these rules
 

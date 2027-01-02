@@ -305,9 +305,10 @@ impl Client {
                 "the answer is larger than 16 MiB".into(),
             ));
         };
-        self.parse(&body, messages.len()).map_err(|text| {
-            // An answer with status 200 can have a large error too.
-            RequestError::Permanent(if text.len() > MAX_ERROR_BYTES {
+        self.parse(status, &body, messages.len()).map_err(|text| {
+            // The error about a wrong format can have a long text from the answer.
+            let too_large = body.len() > MAX_ERROR_BYTES && text.len() > MAX_ERROR_BYTES;
+            RequestError::Permanent(if too_large {
                 format!("{status}: {TOO_LARGE_ERROR}")
             } else {
                 text
@@ -316,12 +317,16 @@ impl Client {
     }
 
     /// Reads the answer from the body of a response. `messages` is the number of messages so far.
-    fn parse(&self, body: &[u8], messages: usize) -> Result<Answer, String> {
+    fn parse(&self, status: StatusCode, body: &[u8], messages: usize) -> Result<Answer, String> {
         let json: Value = serde_json::from_slice(body)
             .map_err(|error| format!("the answer isn't JSON: {error}"))?;
         // Some servers send an error with status 200.
         if json.get("error").is_some_and(|error| !error.is_null()) {
-            return Err(error_text(body));
+            return Err(if body.len() > MAX_ERROR_BYTES {
+                format!("{status}: {TOO_LARGE_ERROR}")
+            } else {
+                error_text(body)
+            });
         }
         let response: Response = serde_json::from_value(json)
             .map_err(|error| format!("the answer has the wrong format: {error}"))?;

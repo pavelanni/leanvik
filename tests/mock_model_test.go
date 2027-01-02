@@ -19,8 +19,8 @@ import (
 type reply struct {
 	status int // 0 means 200
 	body   string
-	size   int    // If it is larger than the body, the server fills the rest with fill.
-	fill   string // Empty means a space, which JSON allows at the end.
+	size   int    // If it is larger than the body, the server fills the rest with fill. Not together with close.
+	fill   string // Only ASCII, because the end can cut it. Empty means a space, which JSON allows at the end.
 	header map[string]string
 	delay  time.Duration // Ends early if the client is gone.
 	drop   bool          // Closes the connection without an answer.
