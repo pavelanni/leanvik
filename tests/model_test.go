@@ -192,10 +192,17 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 	for _, c := range hyphens {
 		fmt.Fprintf(&escaped, `\u%04x`, c)
 	}
+	// One level for the JSON of the answer. The agent adds it again when it shows the whole answer.
+	nineTimes := `ab"cd-1234567890`
+	for range 9 {
+		nineTimes = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(nineTimes)
+	}
 	for name, tt := range map[string]struct {
 		key   string
 		reply reply
 	}{
+		"escaped nine times, in JSON": {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "` + nineTimes + `"}`}},
+		"backslash in the key":        {`\bcd-1234567890`, reply{status: 401, body: `wrong key \\bcd-1234567890`}},
 		"status 200, wrong type":      {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
 		"status 200, only text":       {key, reply{body: `"wrong key ` + key + `"`}},
 		"escaped slash":               {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
@@ -213,7 +220,7 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 			m := newMockModel(t, tt.reply)
 			got := runWithKey(t, m.config(""), tt.key)
 			wantTaskError(t, got, "[key]")
-			for _, part := range []string{"d-1234567890", "1234567890", `\u00`} {
+			for _, part := range []string{"d-1234567890", "1234567890", `\u00`, `\[key]`} {
 				if strings.Contains(got.stderr, part) {
 					t.Errorf("stderr = %q, want it without the key", got.stderr)
 				}

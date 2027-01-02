@@ -347,7 +347,7 @@ impl Client {
         if let Some(key) = &self.api_key
             && key.len() >= MIN_SECRET_BYTES
         {
-            message = hide(&message.replace(key, "[key]"), key);
+            message = hide(&message, key);
         }
         message.chars().take(MAX_ERROR_CHARS).collect()
     }
@@ -375,7 +375,7 @@ fn seconds(header: &HeaderValue) -> Option<Duration> {
 }
 
 /// How often a text can be escaped so that we still find the key. Each time makes the codes much longer.
-const ESCAPE_LEVELS: usize = 8;
+const ESCAPE_LEVELS: usize = 16;
 
 /// Replaces the key, also where it is escaped as in JSON, once or several times. We look for it in the text, then
 /// undo one level of escaping, look again, and so on.
