@@ -72,6 +72,9 @@ connection breaks in the middle of an error, it loses the status and `Retry-Afte
 | The connection breaks in the text of an error | The status counts | Status, `Retry-After` and the broken text |
 | The server sends the status and then hangs | Don't try again | The status, then a timeout |
 
+**Our own limit for answers (R23):** `wait.request` counts the bytes and stops above the limit. The client has a setting
+for this, `max_response_bytes`, with 8 MiB by default. But it has no effect when we read the text in parts, as we do.
+
 TLS comes from AWS-LC, as in the trial. Blood's wrapper around it isn't audited, so the rule stays: **no real secrets
 with Blood**, except a temporary key for a short test.
 

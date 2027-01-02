@@ -85,7 +85,7 @@ model's address starts with `http://` or `https://`. It can't have a user, a pas
 
 A name in `allowed_tools` that doesn't exist is also an error in the settings, with exit code 2 and a
 message that has the name. Most likely it is a typing mistake, and the model would miss a tool
-without anyone noticing. The agent checks the names of MCP tools after their servers have started.
+without anyone noticing. The agent checks the names of MCP tools after their servers have started, see R17.
 
 ## Interface
 
@@ -137,8 +137,9 @@ server repeats it. Spaces around the key don't count. A key with fewer than 8 ch
 because it is no real key, only a dummy for a local server.
 
 `token_env` is optional. A server with `url` gets the token as `Authorization: Bearer <token>`. A
-server with `command` gets the variable in its environment, under the same name. If `token_env`
-names a variable that isn't set, that is an error in the settings.
+server with `command` gets the variable in its environment, under the same name. If `token_env` names a
+variable that isn't set or empty, that is an error in the settings, and it has the name of the variable. This
+doesn't apply to a server that the agent doesn't start, see R17.
 
 ### Tools
 
@@ -165,6 +166,14 @@ names a variable that isn't set, that is an error in the settings.
   a regular file, such as a named pipe.
 - `write_file` replaces an existing file and creates missing folders.
 - Two underscores separate server and tool, so an MCP tool can't have the name of a built-in tool.
+
+MCP is in version 0.2, see [Versions](#versions). The result of an MCP tool:
+
+- It has the text parts, joined with a line break. The text of an embedded resource counts as text.
+- Each other part becomes a line: `[not shown: image]`, `[not shown: audio]`, `[not shown: resource]` or
+  `[not shown: link]`.
+- If there are no parts but structured data, the result is that JSON.
+- If the server marks the result as an error, the call failed. A server that asks for input is a failed call too.
 
 A result that is too large is cut before a character, never inside one, so it stays valid UTF-8.
 
@@ -264,7 +273,9 @@ Each rule is one test or more.
   `timeout` starts its own process group. If such a program keeps the output open, `exec` still returns
   after about one more second.
 - **R13 No secrets for commands:** programs that `exec` starts don't get the API key or the tokens of
-  MCP servers in their environment. An MCP server with stdio gets only its own token.
+  MCP servers in their environment. An MCP server with stdio gets only its own token. Errors hide the tokens
+  like the API key, also errors that the model gets. The agent doesn't follow redirects of MCP servers, because
+  they could send the token to another server.
 - **R14 Large files:** `read_file` returns pages, and says how to get the next one.
 - **R15 File access:** `read_file` and `write_file` stay inside the workspace, also with symbolic
   links. The skills folder is a second place, for reading only, also if it is inside the workspace.
@@ -276,7 +287,26 @@ Each rule is one test or more.
   with the same name.
 - **R17 Broken servers:** if a server isn't reachable at the start, stop with an error that names it.
   If a call fails later, the model sees the error. A server that doesn't answer within the time limit
-  counts as not reachable at the start, and as a failed call later.
+  counts as not reachable at the start, and as a failed call later. Details:
+  - A server that isn't reachable at the start ends the task with exit code 1 and the `total` line.
+  - The servers start one after the other, sorted by name. The time limit for the start covers connecting and the
+    list of tools.
+  - A server without a tool in `allowed_tools` isn't started, and its token isn't needed.
+  - A name in `allowed_tools` that its server doesn't have is an error in the settings, with exit code 2 and only
+    an `error:` line. The agent knows this only after the start, so it first stops the servers that already run.
+  - If a server ends during the task, its calls fail. The agent doesn't start it again.
+  - The agent never repeats a call, because the first one may have run.
+  - At the end of the task and after a signal, the agent stops each server with stdio, with all programs in its
+    process group. It closes stdin, waits at most one second, and then uses `SIGKILL`. After a signal, it doesn't
+    wait.
+  - The agent throws away what a server with stdio writes to stderr. If the server doesn't start, the error has
+    the server's name and what the agent knows itself, never text from stderr. For example:
+
+```text
+error: MCP server crm: the program ended before it was ready
+error: MCP server crm: the program doesn't exist
+error: MCP server crm: no answer after 120 seconds
+```
 
 ### Skills
 
@@ -298,6 +328,15 @@ Each rule is one test or more.
     could fill the memory, or more than 64 levels of nesting. The path can't have control characters, such
     as a line break.
 - **R22 No `read_file`, no skills:** a skills folder without this tool is an error in the settings.
+
+### Size of answers
+
+- **R23 Large answers:** an answer of the model server or of an MCP server has at most 16 MiB. The agent stops
+  reading above that. Then the task fails without a retry, or the MCP call fails. An error of the model server has
+  at most 64 KiB. For a larger one, the agent shows only the status and no part of the text, because a cut could
+  leave a part of the key. Details:
+  - The status of a large error counts as in R1, so the agent can still repeat the request.
+  - An error with status 200 can have at most 64 KiB too.
 
 ## Lessons behind these rules
 

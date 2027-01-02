@@ -19,6 +19,8 @@ import (
 type reply struct {
 	status int // 0 means 200
 	body   string
+	size   int    // If it is larger than the body, the server fills the rest with fill.
+	fill   string // Empty means a space, which JSON allows at the end.
 	header map[string]string
 	delay  time.Duration // Ends early if the client is gone.
 	drop   bool          // Closes the connection without an answer.
@@ -105,12 +107,28 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(next.status)
 	}
 	_, _ = io.WriteString(w, next.body)
+	next.sendRest(w)
 	if next.hang > 0 {
 		_ = http.NewResponseController(w).Flush() // Otherwise, the agent wouldn't get the status before the end.
 		m.halfSent.Store(true)
 		select {
 		case <-time.After(next.hang):
 		case <-r.Context().Done():
+		}
+	}
+}
+
+// sendRest fills the answer up to its size. It sends parts, so that a large answer needs no memory here, and stops if the
+// client is gone.
+func (r reply) sendRest(w io.Writer) {
+	fill := r.fill
+	if fill == "" {
+		fill = " "
+	}
+	part := strings.Repeat(fill, 1+(64<<10)/len(fill))
+	for left := r.size - len(r.body); left > 0; left -= len(part) {
+		if _, err := io.WriteString(w, part[:min(left, len(part))]); err != nil {
+			return
 		}
 	}
 }
