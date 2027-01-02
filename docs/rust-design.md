@@ -145,8 +145,9 @@ How they work **(proposed)**:
 - The names start with the rule, for example `TestR05_RunsAllToolCallsInOrder`.
 - The mock model server returns prepared answers in order and records the requests. A test checks
   both what the agent printed and what it sent.
-- The mock servers use only the standard library. For MCP, we decide in PR 6 whether to use the
-  official Go SDK instead.
+- The mock servers use only the standard library, with one exception that comes with MCP in version 0.2: an MCP server
+  with the official Go SDK, in a Go module of its own. In the trial, it found a bug in Blood's client. Broken MCP
+  servers will be written by hand.
 - Tests of the agent's time limits use limits of 1 or 2 seconds, because the settings are whole
   seconds. Tests of the Go helpers can use shorter ones.
 
@@ -224,8 +225,8 @@ not contain secrets or private details. `docs/process/00-setup.md` also covers t
 
 ## Open questions about the specification
 
-The answers change behavior, so they go into `SPEC.md`, not here.
+The answers change behavior, so they go into `SPEC.md`, not here. No question is open now.
 
-| Question | Suggestion | Needed for |
+| Question | Answer | Rule |
 | --- | --- | --- |
-| Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | PR 6 |
+| Is an MCP server that isn't reachable at the start exit code 1 or 2? | 1, because the settings can be right | R17 |

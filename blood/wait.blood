@@ -25,6 +25,8 @@ pub struct wait.Reply {
     pub body: Vec<u8>,
     /// Why the body isn't complete.
     pub broken: Option<http.ClientError>,
+    /// The body is larger than the limit, so `body` is empty.
+    pub too_large: bool,
 }
 
 /// Starts to watch for SIGINT and SIGTERM. Call this before any task exists, because on Linux the threads of the tasks
@@ -137,8 +139,9 @@ pub fn wait.check() fails { Stopped } {
     if std.tasks.scope_cancelled() { fail Stopped {} }
 }
 
-/// Sends a request and reads the whole answer. If only the body fails, the reply still has the status.
-pub fn wait.request(request: http.ClientRequest) -> wait.Reply
+/// Sends a request and reads the whole answer, with at most `max_answer` bytes, or `max_error` if the status is an error.
+/// If only the body fails or is too large, the reply still has the status.
+pub fn wait.request(request: http.ClientRequest, max_answer: u64, max_error: u64) -> wait.Reply
     needs { http.Client }
     fails { http.ClientError, Stopped }
 {
@@ -152,6 +155,9 @@ pub fn wait.request(request: http.ClientRequest) -> wait.Reply
     let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
     let body: Vec<u8> = []
     let broken: Option<http.ClientError> = .None
+    // The limit of the request itself has no effect here, because the client uses it only if it reads the whole body.
+    let max = if status >= 200 && status <= 299 { max_answer } else { max_error }
+    let too_large = false
     while true {
         let chunk = http.Client.read_body(mut handle, CHUNK_BYTES) catch {
             e => {
@@ -159,12 +165,17 @@ pub fn wait.request(request: http.ClientRequest) -> wait.Reply
                 break
             }
         }
+        if chunk.data.len() > max - body.len() {
+            too_large = true
+            body = []
+            break
+        }
         body.append_copy(chunk.data)
         if chunk.done { break }
     }
     http.Client.close_body_quiet(move handle)
     wait.check()?
-    wait.Reply { status: status, headers: headers, body: body, broken: broken }
+    wait.Reply { status: status, headers: headers, body: body, broken: broken, too_large: too_large }
 }
 
 /// Waits before a new attempt.

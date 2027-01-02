@@ -3,6 +3,12 @@ namespace leanvik
 
 /// How many characters of an error from the server we show.
 priv const MAX_ERROR_CHARS: u64 = 1000
+/// The largest answer, in bytes. We stop reading above it.
+priv const MAX_ANSWER_BYTES: u64 = 16_777_216
+/// The largest error, in bytes. Hiding the key needs many times its size.
+priv const MAX_ERROR_BYTES: u64 = 65_536
+/// Shown in place of an error that is too large. We don't cut it, because that could leave a part of the key.
+priv const TOO_LARGE_ERROR: str = "the error is larger than 64 KiB"
 /// A shorter key is a dummy for a local server, such as "x". Hiding it would make errors unreadable.
 priv const MIN_SECRET_BYTES: u64 = 8
 /// The longest time for the connection alone.
@@ -161,15 +167,21 @@ priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec
             _ => fail model.Failure.Permanent { text: "LLM_API_KEY has a character that can't be in a header" }
         }
     }
-    let reply = try { wait.request(request)? } catch {
+    let reply = try { wait.request(request, MAX_ANSWER_BYTES, MAX_ERROR_BYTES)? } catch {
         Stopped {} => fail Stopped {}
         // Everything else is an http.ClientError.
         error => fail model.failure(error)
     }
+    let status = std.text.trim("${reply.status} ${http.reason(reply.status)}")
     if reply.status < 200 || reply.status > 299 {
         // The status counts, also if the connection broke before the end of the text.
-        let text = if reply.broken is .Some(error) { model.describe(error) } else { model.error_text(reply.body) }
-        let status = std.text.trim("${reply.status} ${http.reason(reply.status)}")
+        let text = if reply.too_large {
+            TOO_LARGE_ERROR.clone()
+        } else if reply.broken is .Some(error) {
+            model.describe(error)
+        } else {
+            model.error_text(reply.body)
+        }
         let message = if text.is_empty() { status } else { "$status: $text" }
         let hangs = reply.broken is .Some(.Request { kind: .Timeout { .. }, .. })
         if !hangs && (reply.status == 429 || (reply.status >= 500 && reply.status <= 599)) {
@@ -178,7 +190,15 @@ priv fn model.request(client: model.Client, messages: Vec<str>, definitions: Vec
         fail model.Failure.Permanent { text: message }
     }
     if reply.broken is .Some(error) { fail model.failure(error) }
-    model.parse(reply.body, messages.len()) catch { Problem { text } => fail model.Failure.Permanent { text: text } }
+    if reply.too_large { fail model.Failure.Permanent { text: "the answer is larger than 16 MiB" } }
+    model.parse(reply.body, messages.len()) catch {
+        Problem { text } => {
+            // The text can have a part of the answer, so the limit for errors applies.
+            let too_large = reply.body.len() > MAX_ERROR_BYTES
+            let status_only = "$status: the answer isn't valid, and too large to show a part of it"
+            fail model.Failure.Permanent { text: if too_large { status_only } else { text } }
+        }
+    }
 }
 
 /// Reads the answer from the body of a response. `messages` is the number of messages so far.

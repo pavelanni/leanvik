@@ -14,6 +14,10 @@ use crate::{config, output};
 
 /// How many characters of an error from the server we show.
 const MAX_ERROR_CHARS: usize = 1000;
+/// The largest answer, in bytes. We stop reading above it.
+const MAX_ANSWER_BYTES: usize = 16 << 20;
+/// The largest error, in bytes. Hiding the key needs many times its size.
+const MAX_ERROR_BYTES: usize = 64 << 10;
 /// A shorter key is a dummy for a local server, such as "x". Hiding it would make errors unreadable.
 const MIN_SECRET_BYTES: usize = 8;
 /// The time limit for the connection alone. Without it, we couldn't tell a timeout before the request was
@@ -271,15 +275,19 @@ impl Client {
         if !tools.is_empty() {
             body["tools"] = tools.into();
         }
-        let response = self.http.post(&self.url).json(&body).send().await?;
+        let mut response = self.http.post(&self.url).json(&body).send().await?;
         let status = response.status();
         let retry_after = response.headers().get(RETRY_AFTER).and_then(seconds);
-        let body = response.bytes().await;
         if !status.is_success() {
+            let body = read(&mut response, MAX_ERROR_BYTES).await;
             // The status counts, also if the connection broke before the end of the text. But after a timeout,
             // the same request could take just as long again.
             let timed_out = body.as_ref().is_err_and(reqwest::Error::is_timeout);
-            let text = body.map_or_else(describe, |body| error_text(&body));
+            let text = match body {
+                Ok(Some(body)) => error_text(&body),
+                Ok(None) => TOO_LARGE_ERROR.into(),
+                Err(error) => describe(error),
+            };
             let message = match text {
                 text if text.is_empty() => status.to_string(),
                 text => format!("{status}: {text}"),
@@ -292,8 +300,19 @@ impl Client {
             }
             return Err(RequestError::Permanent(message));
         }
-        self.parse(&body?, messages.len())
-            .map_err(RequestError::Permanent)
+        let Some(body) = read(&mut response, MAX_ANSWER_BYTES).await? else {
+            return Err(RequestError::Permanent(
+                "the answer is larger than 16 MiB".into(),
+            ));
+        };
+        self.parse(&body, messages.len()).map_err(|text| {
+            // The text can have a part of the answer, so the limit for errors applies.
+            RequestError::Permanent(if body.len() > MAX_ERROR_BYTES {
+                format!("{status}: the answer isn't valid, and too large to show a part of it")
+            } else {
+                text
+            })
+        })
     }
 
     /// Reads the answer from the body of a response. `messages` is the number of messages so far.
@@ -351,6 +370,24 @@ impl Client {
         }
         message.chars().take(MAX_ERROR_CHARS).collect()
     }
+}
+
+/// Shown in place of an error that is too large. We don't cut it, because that could leave a part of the key.
+const TOO_LARGE_ERROR: &str = "the error is larger than 64 KiB";
+
+/// Reads the body of a response. None means that it has more than `max` bytes.
+async fn read(
+    response: &mut reqwest::Response,
+    max: usize,
+) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > max - body.len() {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
 }
 
 /// How long to wait before a retry: twice as long each time, and at least as long as the server asks for.

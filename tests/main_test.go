@@ -141,7 +141,8 @@ func (p *program) wait() (result, error) {
 	}, nil
 }
 
-// maxRSS returns the most memory that a finished program had, in bytes.
+// maxRSS returns the most memory that a finished program had, in bytes. On Linux, it is at least the memory that the
+// tests had when they started the program.
 func maxRSS(state *os.ProcessState) int64 {
 	usage, ok := state.SysUsage().(*syscall.Rusage)
 	if !ok {

@@ -328,3 +328,124 @@ func TestR10_ContextFull(t *testing.T) {
 	m := newMockModel(t, openAIError(400, message))
 	wantTaskError(t, runWithConfig(t, m.config("")), "400", message)
 }
+
+// The limits for the text of an answer, and of an error.
+const (
+	maxAnswer = 16 << 20
+	maxError  = 64 << 10
+)
+
+// largeReply adds spaces, or this text, to an answer until it has this size. Then the server hangs, so the agent ends in
+// time only if it stops reading.
+func largeReply(r reply, size int, fill string) reply {
+	r.size, r.fill, r.hang = size, fill, 8*time.Second
+	return r
+}
+
+// wantStopsReading checks that the agent didn't wait for a hanging server.
+func wantStopsReading(t *testing.T, started time.Time) {
+	t.Helper()
+	if d := time.Since(started); d > 5*time.Second {
+		t.Errorf("the agent took %v, want it to stop reading above the limit", d)
+	}
+}
+
+// Without the last byte, the JSON is still complete. So an agent that cuts the answer would print it.
+func TestR23_LargeAnswer(t *testing.T) {
+	m := newMockModel(t, largeReply(textReply("42"), maxAnswer+1, " "))
+	started := time.Now()
+	got := runWithConfig(t, m.config(""))
+	wantTaskError(t, got, "model server", "16 MiB")
+	wantWarnings(t, got, 0)
+	wantStopsReading(t, started)
+}
+
+// The last byte comes together with the end of the answer.
+func TestR23_LargeAnswerAtOnce(t *testing.T) {
+	large := textReply("42")
+	large.size, large.close = maxAnswer+1, true
+	m := newMockModel(t, large)
+	wantTaskError(t, runWithConfig(t, m.config("")), "16 MiB")
+}
+
+func TestR23_LargestAnswer(t *testing.T) {
+	largest := textReply("42")
+	largest.size = maxAnswer
+	m := newMockModel(t, largest)
+	wantAnswer(t, runWithConfig(t, m.config("")), "42\n")
+}
+
+// The end of the limit is in the middle of the key. The agent shows nothing of the text, so also no part of the key.
+func TestR23_LargeError(t *testing.T) {
+	t.Parallel()
+	const key = "ab-cd-1234567890"
+	large := func(status int) reply {
+		failed := largeReply(reply{status: status, body: "unwanted "}, maxError+1, key)
+		failed.header = map[string]string{"Retry-After": "2"}
+		return failed
+	}
+	withStatus200 := openAIError(200, "unwanted")
+	withStatus200.size = maxError + 1
+	for name, tt := range map[string]struct {
+		replies []reply
+		status  string
+	}{
+		"400":                  {[]reply{large(400)}, "400"},
+		"429":                  {[]reply{large(429), large(429)}, "429"},
+		"503":                  {[]reply{large(503), large(503)}, "503"},
+		"status 200":           {[]reply{withStatus200}, "200"},
+		"status 200, long":     {[]reply{openAIError(200, "unwanted "+strings.Repeat(key, 5000))}, "200"},
+		"status 200, no error": {[]reply{{body: `{"choices": "unwanted ` + strings.Repeat(key, 5000) + `"}`}}, "200"},
+		"status 200, deeper":   {[]reply{{body: `{"choices": ["unwanted ` + strings.Repeat(key, 5000) + `"]}`}}, "200"},
+		"status 200, not JSON": {[]reply{{body: "unwanted " + strings.Repeat(key, 5000)}}, "200"},
+		"status 200, empty":    {[]reply{{body: `{"choices": []}`, size: maxError + 1}}, "200"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMockModel(t, tt.replies...)
+			started := time.Now()
+			got := runWithKey(t, m.config("")+"max_retries = 1\n", key)
+			wantTaskError(t, got, tt.status)
+			wantWarnings(t, got, len(tt.replies)-1, tt.status)
+			wantStopsReading(t, started)
+			if len(tt.replies) > 1 {
+				wantGap(t, m, 0, 2*time.Second, 4*time.Second)
+			}
+			for _, part := range []string{"unwanted", "ab-cd", "1234", "[key]"} {
+				if strings.Contains(got.stderr, part) {
+					t.Errorf("stderr = %q, want it without %q", got.stderr, part)
+				}
+			}
+		})
+	}
+}
+
+// The limit is for the whole answer. Showing a text can make it longer.
+func TestR23_LargestErrorWithStatus200(t *testing.T) {
+	for name, tt := range map[string]struct{ start, end, want string }{
+		"error":      {`{"error": {"message": "no such model"}, "more": "`, `"}`, "no such model"},
+		"wrong type": {`{"choices": "busy `, `"}`, "busy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := tt.start + strings.Repeat("x", maxError-len(tt.start)-len(tt.end)) + tt.end
+			m := newMockModel(t, reply{body: body})
+			wantTaskError(t, runWithConfig(t, m.config("")), tt.want)
+		})
+	}
+}
+
+func TestR23_LargestError(t *testing.T) {
+	largest := openAIError(400, "no such model")
+	largest.size = maxError
+	m := newMockModel(t, largest)
+	wantTaskError(t, runWithConfig(t, m.config("")), "400", "no such model")
+}
+
+func TestR23_LimitsMemory(t *testing.T) {
+	m := newMockModel(t, reply{status: 400, size: 200_000_000, fill: "x"})
+	got := runWithConfig(t, m.config(""))
+	wantTaskError(t, got, "400")
+	if got.maxRSS == 0 || got.maxRSS > 100<<20 {
+		t.Errorf("the agent used %d MiB, want less than 100", got.maxRSS>>20)
+	}
+}
