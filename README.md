@@ -12,9 +12,9 @@ doing much of the work. It gets one task, works on it with a few tools, prints t
 > skills and files that you trust, and don't give it access to secrets or data that you can't afford to
 > lose or leak.
 
-**Status on 2027-01-01:** there are two versions, one in Rust and one in Blood. They pass the same tests. The agent
-works on a task with the tools `exec`, `read_file` and `write_file`, and it can use skills. Support for MCP servers
-comes next. An AI agent wrote most of the code, see [How it is built](#how-it-is-built).
+**Status on 2027-01-01:** there are two versions, one in Rust and one in Blood. Both have the tools `exec`, `read_file`
+and `write_file`, and skills. The code in Rust also supports MCP servers, but no release has this yet. Blood comes next.
+An AI agent wrote most of the code, see [How it is built](#how-it-is-built).
 
 ## Why this project exists
 
@@ -36,7 +36,7 @@ to read. "Lean" is a design choice, not a property of one product or language.
 | --- | --- |
 | Loop | Asks the model, runs its tool calls, and repeats until the model answers |
 | Model | Any server with an OpenAI-compatible API |
-| Tools | Runs commands, reads and writes files. Tools from MCP servers come next |
+| Tools | Runs commands, reads and writes files. In Rust also tools from MCP servers |
 | Skills | Reads instructions in the [Agent Skills](https://agentskills.io/specification) format |
 
 The [specification](SPEC.md) has the exact behavior, and the lesson behind many of the rules.
@@ -159,9 +159,8 @@ You need [rustup](https://rustup.rs/), Go 1.27.5 and
 make check
 ```
 
-It builds the program and runs the same checks as CI, except for the image. For that, run
-`make image test-image`, which needs Podman. The first run downloads the Rust version that
-`rust/rust-toolchain.toml` names.
+It builds the program and runs the same checks as CI, except for the image. For that, run `make image test-image`,
+which needs Podman. The first run downloads the Rust version that `rust/rust-toolchain.toml` names.
 
 The Blood version needs Blood 0.0.29, exactly this release, in `~/.blood/bin/blood`. Then run `make blood-lint
 blood-test`. Without Blood, `make blood-test-linux` does the same in a container.
@@ -180,10 +179,11 @@ The Rust version uses few crates, and each one needs a reason:
 | `reqwest` | HTTP and TLS for the requests to the model |
 | `serde_json` | Messages and the arguments of tool calls |
 | `tokio` | The runtime that `reqwest` needs. It also starts commands and waits for signals |
-| `rustix` | Stops all programs of a command at once, without `unsafe` in our code |
+| `rustix` | Stops all programs of a command or of an MCP server at once, without `unsafe` in our code |
+| `rmcp` | The official MCP SDK, for the tools of MCP servers |
 | `yaml-rust2` | Reads the header of a skill. YAML has too many ways to write a text for a parser by hand |
 
-These crates need others, about 110 in total on macOS. Most of them came with HTTP and TLS.
+These crates need others, about 120 in total on macOS. Most of them came with HTTP and TLS.
 
 The Blood version uses only packages that come with Blood. JSON, processes and signals are in its standard library:
 

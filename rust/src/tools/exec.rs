@@ -15,7 +15,6 @@ use tokio::time::{sleep, timeout};
 
 use super::TRUNCATED;
 use crate::group::Group;
-use crate::secrets::API_KEY;
 
 /// How long we read the output after we stopped the group. Usually it ends at once. But a program outside the
 /// group, for example in its own session, can keep it open.
@@ -47,14 +46,16 @@ pub fn definition(limit: Duration) -> (&'static str, String, Value) {
 }
 
 /// Runs a command for at most `limit` and returns its output with the markers, at most `max` bytes. A command
-/// that fails or that we stop is a result too. An error means that it didn't start.
+/// that fails or that we stop is a result too. An error means that it didn't start. The command doesn't get the
+/// `secret_variables` of our environment.
 pub async fn exec(
     workspace: &Path,
     args: ExecArgs,
+    secret_variables: &[String],
     limit: Duration,
     max: usize,
 ) -> Result<String, String> {
-    let (mut child, group, mut pipe) = start(workspace, &args.command)
+    let (mut child, group, mut pipe) = start(workspace, &args.command, secret_variables)
         .map_err(|error| format!("starting the command: {error}"))?;
     let mut output = Output::new(max);
 
@@ -80,23 +81,27 @@ pub async fn exec(
 
 /// Starts the shell in its own process group. Returns both with the reading end of one pipe for stdout and
 /// stderr, so that both stay in order.
-fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Group, Receiver)> {
+fn start(
+    workspace: &Path,
+    command: &str,
+    secret_variables: &[String],
+) -> std::io::Result<(Child, Group, Receiver)> {
     let (reader, writer) = std::io::pipe()?;
     let pipe = Receiver::from_owned_fd(OwnedFd::from(reader))?;
-    // This statement also drops the Command with our copies of the writing end. As long as we have one, the
-    // pipe never ends.
-    let child = Command::new("sh")
+    let mut shell = Command::new("sh");
+    shell
         .arg("-c")
         .arg(command)
         .current_dir(workspace)
-        .env_remove(API_KEY)
-        // 0: a new group with the ID of the shell.
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
-        .stderr(writer)
-        .spawn()?;
-    let group = Group::of(&child)?;
+        .stderr(writer);
+    for variable in secret_variables {
+        shell.env_remove(variable);
+    }
+    let (child, group) = Group::spawn(&mut shell)?;
+    // The function's end drops the Command with our copies of the writing end. As long as we have one, the pipe
+    // never ends.
     Ok((child, group, pipe))
 }
 

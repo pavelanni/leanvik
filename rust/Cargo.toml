@@ -22,3 +22,6 @@ tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "
 rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
 # The headers of skills. Without the default features, because we read only UTF-8.
 yaml-rust2 = { version = "0.13", default-features = false }
+# The official MCP SDK. Without the default features, because we need only a client. We start the programs ourselves, so
+# it gets only their pipes.
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest"] }

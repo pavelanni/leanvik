@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
+use crate::mcp::Servers;
 use crate::skills::Skills;
 
 pub use files::check_regular;
@@ -34,6 +35,8 @@ pub struct Tools {
     skills: Option<PathBuf>,
     max_result_bytes: usize,
     exec_timeout: Duration,
+    /// The environment variables that commands don't get.
+    secret_variables: Vec<String>,
 }
 
 impl Tools {
@@ -51,11 +54,12 @@ impl Tools {
             skills: skills.map(|skills| skills.folder.clone()),
             max_result_bytes: config.max_result_bytes,
             exec_timeout: Duration::from_secs(config.exec_timeout_seconds),
+            secret_variables: config.secret_variables().map(String::from).collect(),
         })
     }
 
     /// Describes the allowed tools for the model.
-    pub fn definitions(&self) -> Vec<Value> {
+    pub fn definitions(&self, servers: &Servers) -> Vec<Value> {
         let exec = exec::definition(self.exec_timeout);
         let mut definitions = Vec::new();
         for (name, description, parameters) in [exec]
@@ -73,12 +77,13 @@ impl Tools {
                 }));
             }
         }
+        definitions.extend_from_slice(servers.definitions());
         definitions
     }
 
     /// Runs one tool call. Everything that goes wrong becomes a result, so that the model can react.
-    pub async fn run(&self, name: &str, arguments: &str) -> ToolResult {
-        let (text, failed) = match self.call(name, arguments).await {
+    pub async fn run(&self, servers: &Servers, name: &str, arguments: &str) -> ToolResult {
+        let (text, failed) = match self.call(servers, name, arguments).await {
             Ok(text) => (text, false),
             Err(message) => (format!("error: {message}"), true),
         };
@@ -104,7 +109,7 @@ impl Tools {
         }
     }
 
-    async fn call(&self, name: &str, arguments: &str) -> Result<String, String> {
+    async fn call(&self, servers: &Servers, name: &str, arguments: &str) -> Result<String, String> {
         // The model can ask for a tool that we didn't offer, so check it again here.
         if !self.is_allowed(name) {
             let allowed = match self.allowed.join(", ") {
@@ -120,6 +125,7 @@ impl Tools {
                 exec::exec(
                     &self.workspace,
                     parse(arguments)?,
+                    &self.secret_variables,
                     self.exec_timeout,
                     self.max_result_bytes,
                 )
@@ -134,7 +140,11 @@ impl Tools {
             "write_file" => {
                 files::write_file(&self.workspace, self.skills.as_deref(), parse(arguments)?)
             }
-            _ => Err(format!("{name} isn't supported yet")),
+            // The settings allow no other names without "__".
+            _ => {
+                let (server, tool) = name.split_once("__").unwrap_or((name, ""));
+                servers.call(server, tool, parse_object(arguments)?).await
+            }
         }
     }
 

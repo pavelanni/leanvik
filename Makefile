@@ -10,7 +10,14 @@ BLOOD ?= $(HOME)/.blood/bin/blood
 BLOOD_BIN := $(CURDIR)/build/leanvik-blood
 BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
 
-.PHONY: build lint test check image test-image blood-build blood-waits blood-lint blood-test \
+# The MCP server of the tests, for this computer and for Linux containers. The tests get the path in LEANVIK_MCP_SERVER.
+MCP_SERVER := $(CURDIR)/build/mcp-server
+MCP_SERVER_LINUX := $(CURDIR)/build/mcp-server-linux
+
+# 0.1 leaves out the tests for MCP. Empty means all tests. See "Versions" in SPEC.md.
+SCOPE :=
+
+.PHONY: build mcp-server lint test check image test-image blood-build blood-waits blood-lint blood-test \
 	blood-test-linux
 
 # Cargo runs inside rust/, because rust-toolchain.toml has no effect from outside.
@@ -19,15 +26,20 @@ BLOOD_BUILD_IMAGE := localhost/leanvik-blood-build
 build:
 	cd rust && cargo build --locked
 
+mcp-server:
+	mkdir -p build
+	cd tests/mcpserver && go build -o "$(MCP_SERVER)" .
+
 lint:
 	cd rust && cargo fmt --check
 	cd rust && cargo clippy --locked --all-targets -- -D warnings
 	cd tests && golangci-lint run
+	cd tests/mcpserver && golangci-lint run
 
 # Go's test cache doesn't notice a rebuilt program outside its module. -count=1 turns the cache off.
-test: build
+test: build mcp-server
 	cd rust && cargo test --locked
-	cd tests && LEANVIK_BIN="$(LEANVIK_BIN)" go test -count=1 .
+	cd tests && LEANVIK_BIN="$(LEANVIK_BIN)" LEANVIK_MCP_SERVER="$(MCP_SERVER)" go test -count=1 .
 
 check: lint test
 
@@ -41,8 +53,11 @@ test-image:
 	mkdir -p build
 	cd tests && CGO_ENABLED=0 GOOS=linux GOARCH=$$(podman image inspect --format '{{.Architecture}}' $(IMAGE)) \
 		go test -c -o ../build/agent-tests .
+	cd tests/mcpserver && CGO_ENABLED=0 GOOS=linux \
+		GOARCH=$$(podman image inspect --format '{{.Architecture}}' $(IMAGE)) go build -o "$(MCP_SERVER_LINUX)" .
 	podman run --rm --read-only --cap-drop=all --workdir /tmp \
 		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" \
+		-v "$(MCP_SERVER_LINUX):/mcp-server:ro,z" -e LEANVIK_MCP_SERVER=/mcp-server -e LEANVIK_SCOPE=$(SCOPE) \
 		-v "$(CURDIR)/example:/example:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
 		--entrypoint /usr/libexec/catatonit/catatonit $(IMAGE) -- /agent-tests -test.count=1
 
@@ -65,9 +80,10 @@ blood-lint: blood-waits
 	cd blood && $(BLOOD) check
 	cd blood && $(BLOOD) lint
 
+# Blood has the scope 0.1, so these targets leave out the tests for MCP.
 blood-test: blood-build
 	cd blood && $(BLOOD) test
-	cd tests && LEANVIK_BIN="$(BLOOD_BIN)" go test -count=1 .
+	cd tests && LEANVIK_BIN="$(BLOOD_BIN)" LEANVIK_SCOPE=0.1 go test -count=1 .
 
 # The image build runs check, lint and the unit tests. Then the shared tests run inside the image, like in
 # test-image. --init removes finished programs, because this image has no init process of its own.
@@ -79,5 +95,5 @@ blood-test-linux: blood-waits
 		go test -c -o ../build/agent-tests .
 	podman run --rm --init --read-only --cap-drop=all --workdir /tmp \
 		-v "$(CURDIR)/build/agent-tests:/agent-tests:ro,z" \
-		-v "$(CURDIR)/example:/example:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik \
+		-v "$(CURDIR)/example:/example:ro,z" -e LEANVIK_BIN=/usr/local/bin/leanvik -e LEANVIK_SCOPE=0.1 \
 		--entrypoint /agent-tests $(BLOOD_BUILD_IMAGE) -test.count=1

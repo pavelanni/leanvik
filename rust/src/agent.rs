@@ -1,10 +1,12 @@
 //! The messages of one task, and the loop.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::rc::Rc;
 use std::time::Instant;
 
 use crate::config::Config;
+use crate::mcp::{self, Servers, StartError};
 use crate::model::{Client, Finish, Message, ToolCall, Usage};
 use crate::output;
 use crate::secrets::{self, Secrets};
@@ -24,6 +26,9 @@ pub struct Agent {
     config: Config,
     model: Client,
     tools: Tools,
+    /// The tokens of the MCP servers that we start, by the name of the server.
+    tokens: BTreeMap<String, String>,
+    secrets: Rc<Secrets>,
     /// The part of the system prompt about skills.
     skills_prompt: String,
     /// Problems with the skills. They wait here until the task starts, because wrong settings print only an
@@ -38,11 +43,15 @@ impl Agent {
     /// Prepares the agent. An error means that the settings are wrong.
     pub fn new(config: Config) -> Result<Agent, String> {
         let api_key = secrets::read(secrets::API_KEY)?;
-        let secrets = Rc::new(Secrets::new(api_key.clone()));
-        let model = Client::new(&config.model, api_key.as_deref(), secrets)?;
+        let tokens = mcp::tokens(&config)?;
+        let all = api_key.iter().chain(tokens.values()).cloned();
+        let secrets = Rc::new(Secrets::new(all));
+        let model = Client::new(&config.model, api_key.as_deref(), secrets.clone())?;
         let skills = config.skills_dir.as_deref().map(skills::load).transpose()?;
         Ok(Agent {
             model,
+            tokens,
+            secrets,
             tools: Tools::new(&config, skills.as_ref())?,
             skills_prompt: skills
                 .as_ref()
@@ -56,11 +65,20 @@ impl Agent {
         })
     }
 
-    /// Works on the task and returns the final answer: asks the model, runs its tool calls, adds the
-    /// results, and repeats until the model has given a complete answer without a tool call.
-    pub async fn run(&mut self, task: String) -> Result<String, String> {
+    /// Starts the MCP servers, works on the task, stops the servers, and returns the final answer.
+    pub async fn run(&mut self, task: String) -> Result<String, StartError> {
         // Again, because reading the task from stdin can take a while.
         self.started = Instant::now();
+        // A local value, so that it is dropped if a signal stops this function. That stops the servers.
+        let servers = Servers::start(&self.config, &self.tokens, self.secrets.clone()).await?;
+        let result = self.work(task, &servers).await;
+        servers.stop().await;
+        result.map_err(StartError::Failed)
+    }
+
+    /// Asks the model, runs its tool calls, adds the results, and repeats until the model has given a complete
+    /// answer without a tool call.
+    async fn work(&mut self, task: String, servers: &Servers) -> Result<String, String> {
         for warning in &self.warnings {
             output::warning(warning);
         }
@@ -70,7 +88,7 @@ impl Agent {
             },
             Message::User { content: task },
         ];
-        let definitions = self.tools.definitions();
+        let definitions = self.tools.definitions(servers);
 
         // The parts of a cut-off answer.
         let mut text = String::new();
@@ -92,7 +110,7 @@ impl Agent {
             if !answer.tool_calls.is_empty() {
                 // The text before a tool call isn't a part of the final answer.
                 text.clear();
-                let results = self.run_tools(&answer.tool_calls, cut_off).await;
+                let results = self.run_tools(servers, &answer.tool_calls, cut_off).await;
                 messages.push(Message::Assistant {
                     content: answer.content,
                     reasoning: answer.reasoning,
@@ -134,7 +152,12 @@ impl Agent {
 
     /// Runs all tool calls of one answer, in order, and prints a line about each. If the answer was cut off,
     /// it runs none of them, because the last one could be incomplete, and others could be missing.
-    async fn run_tools(&self, calls: &[ToolCall], cut_off: bool) -> Vec<Message> {
+    async fn run_tools(
+        &self,
+        servers: &Servers,
+        calls: &[ToolCall],
+        cut_off: bool,
+    ) -> Vec<Message> {
         let mut results = Vec::new();
         for call in calls {
             let started = Instant::now();
@@ -142,7 +165,9 @@ impl Agent {
             let result = if cut_off {
                 self.tools.cut_off(name)
             } else {
-                self.tools.run(name, &call.function.arguments).await
+                self.tools
+                    .run(servers, name, &call.function.arguments)
+                    .await
             };
             // Not eprintln, because it panics if nobody reads stderr any more.
             let _ = writeln!(

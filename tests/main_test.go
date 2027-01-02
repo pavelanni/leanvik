@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "LEANVIK_BIN:", err)
 		os.Exit(1)
 	}
+	if err := checkMCPServer(); err != nil {
+		fmt.Fprintln(os.Stderr, "LEANVIK_MCP_SERVER:", err)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 

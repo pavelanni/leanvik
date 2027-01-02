@@ -212,8 +212,11 @@ func TestSettings_UnknownTool(t *testing.T) {
 }
 
 // This test describes an unfinished agent: it stops if a setting needs a part that doesn't exist yet,
-// instead of ignoring the setting. Each change that adds such a part removes its cases here.
+// instead of ignoring the setting. Only MCP is left, for versions with the scope 0.1.
 func TestSettings_NotSupportedYet(t *testing.T) {
+	if mcpServerBin != "" {
+		t.Skip("only for scope 0.1")
+	}
 	tests := []struct{ key, config string }{
 		{"mcp", "allowed_tools = [\"crm__find\"]\n" + minimalConfig + "[mcp.crm]\ncommand = [\"crm\"]\n"},
 		{"mcp_timeout_seconds", "mcp_timeout_seconds = 1\n" + minimalConfig},

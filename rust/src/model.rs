@@ -408,7 +408,7 @@ fn error_text(body: &[u8]) -> String {
 
 /// Describes a failed request with all its causes, because reqwest's own text often has only "error
 /// sending request". Without the address, because errors never show values from the settings.
-fn describe(error: reqwest::Error) -> String {
+pub fn describe(error: reqwest::Error) -> String {
     let error = error.without_url();
     let mut text = error.to_string();
     let mut source = error.source();

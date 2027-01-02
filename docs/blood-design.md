@@ -14,6 +14,9 @@ decisions that apply to all languages. This document has only what is different 
 
 **Not a goal:** MCP, which is version 0.2, and a faster or smaller agent than the one in Rust.
 
+The shared tests have MCP already, because the version in Rust came first. Until Blood has it too, its targets in the
+`Makefile` set `LEANVIK_SCOPE=0.1`. This leaves out the tests for MCP, and changes no other test.
+
 **What would make this a failure, even if all tests pass:** a test that we changed only so that Blood passes it, or a
 comparison that hides what made one side easier.
 

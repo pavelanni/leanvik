@@ -97,6 +97,33 @@ Inside the container, `localhost` is the container itself. Use another name for 
 
 With `--network=host`, commands can reach all services on your computer that listen only on `127.0.0.1`.
 
+## Tools from MCP servers
+
+Only the Rust version supports them, from version 0.2 on. Allow each tool by its full name, `<server>__<tool>`:
+
+```toml
+allowed_tools = ["read_file", "crm__find_customer"]
+
+[mcp.crm]
+url = "http://host.containers.internal:9000/mcp"
+token_env = "CRM_TOKEN"
+```
+
+Pass the token on with `-e CRM_TOKEN`. It never belongs into the file.
+
+- **A server with `url`** runs outside of the container. The names for your own computer are in the table above.
+- **A server with `command`** is a program that the agent starts, so it must be in the image, with everything that it
+  needs. See the next section for how to add programs. Many servers need Python or Node.js, and then `url` is easier.
+- **Commands of the model can use the server's address too.** Only the token keeps them out, and they can read it from
+  `/proc`.
+
+If a server with `command` doesn't start, the agent can't show why: it throws away what the server writes to stderr,
+because that could have secrets. Run the command by hand in the image, and end it with Ctrl+C:
+
+```bash
+podman run --rm -it -e CRM_TOKEN --entrypoint sh my-leanvik -c 'crm-server --stdio'
+```
+
 ## More programs for commands
 
 The image is small. Commands can use `bash`, `grep`, `sed`, `awk`, `find`, `curl` and the usual basic programs,
@@ -120,6 +147,7 @@ Build it with `podman build -t my-leanvik .` and use `my-leanvik` in the command
 | An error with `401` or `403` | The key is missing or wrong. Check that you ran `export LLM_API_KEY` |
 | An error with `404` | Often `base_url` without `/v1`, or a wrong model name |
 | `error: stopped after 40 steps` | The task is too large, or the model goes in circles. Split the task, or raise `max_steps` |
+| `error: MCP server crm: ...` | The server isn't reachable. See [MCP servers](#tools-from-mcp-servers) |
 | `warning: /config/skills/...` | This skill has a problem, and the line says which one |
 
 ## Without a container
