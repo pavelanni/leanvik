@@ -204,6 +204,10 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 		"space after the key":         {key + " ", openAIError(401, "wrong key '"+key+"'")},
 		"escaped letters and hyphens": {hyphens, reply{status: 401, body: `wrong key \u0061b\u002dc\u0064-1234567890`}},
 		"everything escaped":          {hyphens, reply{status: 401, body: "wrong key " + escaped.String()}},
+		"escaped twice":               {hyphens, reply{status: 401, body: `wrong key \\u0061b\\u002dcd-1234567890`}},
+		"escaped twice, in JSON":      {hyphens, reply{status: 401, body: `{"detail": "wrong key \\u0061b\\u002dcd-1234567890"}`}},
+		"escaped twice, all as codes": {hyphens, reply{status: 401, body: `wrong key \u005cu0061b\u005c\u0075002dcd-1234567890`}},
+		"escaped three times":         {`ab"/d-1234567890`, reply{status: 401, body: `wrong key ab\\\\u0022\\\\u002Fd-1234567890 and ab\\\\\\\"\\\\/d-1234567890`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)

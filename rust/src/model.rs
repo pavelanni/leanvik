@@ -374,39 +374,71 @@ fn seconds(header: &HeaderValue) -> Option<Duration> {
     Some(Duration::from_secs(text.parse().unwrap_or(u64::MAX)))
 }
 
-/// Replaces the key also where it is escaped as in JSON. Each character can be written in several ways, for
-/// example `/`, `\/` or `\u002f`, so we compare one character after the other.
+/// How often a text can be escaped so that we still find the key. Each time makes the codes much longer.
+const ESCAPE_LEVELS: usize = 8;
+
+/// Replaces the key, also where it is escaped as in JSON, once or several times. We look for it in the text, then
+/// undo one level of escaping, look again, and so on.
 fn hide(text: &str, key: &str) -> String {
-    let mut hidden = String::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        if let Some(after) = after_key(rest, key) {
-            hidden.push_str("[key]");
-            rest = after;
-        } else {
-            hidden.push(first);
-            rest = &rest[first.len_utf8()..];
+    let mut level = text.as_bytes().to_vec();
+    // For each byte of `level`, where it starts in the text. At the end, the length of the text.
+    let mut starts: Vec<usize> = (0..=text.len()).collect();
+    let mut found = Vec::new();
+    for _ in 0..=ESCAPE_LEVELS {
+        for (at, part) in level.windows(key.len()).enumerate() {
+            if part == key.as_bytes() {
+                found.push((starts[at], starts[at + key.len()]));
+            }
+        }
+        if !unescape(&mut level, &mut starts) {
+            break;
         }
     }
-    hidden
+    found.sort_unstable();
+
+    let mut hidden = String::new();
+    let mut done = 0;
+    for (start, end) in found {
+        // The same place can be found on several levels, with or without the backslashes before it.
+        if start >= done {
+            hidden.push_str(&text[done..start]);
+            hidden.push_str("[key]");
+        }
+        done = done.max(end);
+    }
+    hidden + &text[done..]
 }
 
-/// Returns what comes after the key, if the text starts with it. A key has only ASCII characters, because it
-/// has to be in a header.
-fn after_key<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let mut rest = text;
-    for c in key.chars() {
-        let escaped = rest.strip_prefix('\\');
-        let after_code = escaped
-            .and_then(|rest| rest.strip_prefix('u'))
-            .and_then(|rest| rest.split_at_checked(4))
-            .filter(|(code, _)| u32::from_str_radix(code, 16) == Ok(c.into()))
-            .map(|(_, rest)| rest);
-        rest = after_code
-            .or_else(|| escaped?.strip_prefix(if c == '\t' { 't' } else { c }))
-            .or_else(|| rest.strip_prefix(c))?;
+/// Undoes one level of escaping, and returns false if there was none. A key has only ASCII characters, because it
+/// has to be in a header. So codes for other characters stay as they are.
+fn unescape(level: &mut Vec<u8>, starts: &mut Vec<usize>) -> bool {
+    let (mut from, mut to) = (0, 0);
+    while from < level.len() {
+        let (byte, size) = match level[from..] {
+            [b'\\', b'u', ..] => match ascii_code(&level[from + 2..]) {
+                Some(byte) => (byte, 6),
+                None => (b'\\', 1),
+            },
+            [b'\\', b't', ..] => (b'\t', 2),
+            [b'\\', byte, ..] => (byte, 2),
+            [byte, ..] => (byte, 1),
+            [] => break,
+        };
+        (level[to], starts[to]) = (byte, starts[from]);
+        from += size;
+        to += 1;
     }
-    Some(rest)
+    starts[to] = starts[from];
+    level.truncate(to);
+    starts.truncate(to + 1);
+    to < from
+}
+
+/// Reads the four digits of a code such as `\u002f`, if it stands for an ASCII character.
+fn ascii_code(digits: &[u8]) -> Option<u8> {
+    let digits = std::str::from_utf8(digits.get(..4)?).ok()?;
+    let code = u8::from_str_radix(digits, 16).ok()?;
+    code.is_ascii().then_some(code)
 }
 
 /// Finds the message in the body of an error: `error.message` if it is JSON in OpenAI's format, or else the
@@ -455,11 +487,24 @@ mod tests {
             r#"a/b"c\d"#,
             r#"a\/b\"c\\d"#,
             r"\u0061\u002F\u0062\u0022\u0063\u005c\u0064",
+            // Escaped twice.
+            r#"a\\/b\\\"c\\\\d"#,
+            r"\\u0061\\u002F\\u0062\\u0022\\u0063\\u005c\\u0064",
+            // Escaped twice, and the backslashes are codes too.
+            r"\u005cu0061/b\u005c\u0022c\u005c\u005cd",
         ] {
             assert_eq!(hide(&format!("é {text} é"), key), "é [key] é", "{text}");
         }
         // The only control character that a header can have.
-        assert_eq!(hide(r"a\tb a\u0009b", "a\tb"), "[key] [key]");
+        assert_eq!(hide(r"a\tb a\u0009b a\\tb", "a\tb"), "[key] [key] [key]");
+        // A key with two backslashes, as it is and escaped.
+        assert_eq!(
+            hide(r"a\\b a\\\\b a\u005c\u005cb a\b", r"a\\b"),
+            r"[key] [key] [key] a\b"
+        );
+        // Not the time that a comparison from each backslash would need.
+        let long = "\\".repeat(1_000_000);
+        assert_eq!(hide(&long, key), long);
         for text in [r"a/b", r"a\u002", r"a\u00é", r"\", "é"] {
             assert_eq!(hide(text, key), text);
         }
