@@ -64,8 +64,14 @@ pub fn tokens(config: &Config) -> Result<BTreeMap<String, String>, String> {
         if config.tools_of(name).is_empty() {
             continue;
         }
-        let problem = |text| format!("mcp.{name}.token_env: {variable} {text}");
-        let token = secrets::read(variable)?.ok_or_else(|| problem("isn't set or empty"))?;
+        let setting = format!("mcp.{name}.token_env");
+        if variable.is_empty() {
+            return Err(format!("{setting} is empty"));
+        }
+        let problem = |text| format!("{setting}: {variable} {text}");
+        let token = secrets::read(variable)
+            .map_err(|error| format!("{setting}: {error}"))?
+            .ok_or_else(|| problem("isn't set or empty"))?;
         if server.url.is_some() && HeaderValue::from_str(&token).is_err() {
             return Err(problem("has a character that can't be in a header"));
         }
@@ -159,14 +165,12 @@ impl Servers {
                 missing.push(full);
                 continue;
             };
-            self.definitions.push(json!({
-                "type": "function",
-                "function": {
-                    "name": full,
-                    "description": tool.description.as_deref().unwrap_or_default(),
-                    "parameters": tool.input_schema,
-                },
-            }));
+            let mut function = json!({"name": full, "parameters": tool.input_schema});
+            if let Some(description) = &tool.description {
+                function["description"] = json!(description);
+            }
+            self.definitions
+                .push(json!({"type": "function", "function": function}));
         }
         if !missing.is_empty() {
             return Err(StartError::Settings(format!(
@@ -182,7 +186,8 @@ impl Servers {
         &self.definitions
     }
 
-    /// Calls a tool once. The text of an error ends soon after `max` bytes. We never repeat a call, because the first one may have run.
+    /// Calls a tool once. The text of an error ends soon after `max` bytes. We never repeat a call, because the first
+    /// one may have run.
     pub async fn call(
         &self,
         server: &str,
@@ -481,6 +486,9 @@ fn describe_start(error: ClientInitializeError) -> String {
         ClientInitializeError::TransportError { error, .. } => describe_transport(error),
         // The first error only says that the server is an old one.
         ClientInitializeError::LegacyFallbackFailed { fallback, .. } => describe_start(*fallback),
+        ClientInitializeError::NoCompatibleProtocolVersion { .. } => {
+            "the server and this agent have no common version of the protocol".into()
+        }
         error => error.to_string(),
     }
 }
@@ -492,6 +500,9 @@ fn describe_transport(error: DynamicTransportError) -> String {
         .downcast::<StreamableHttpError<reqwest::Error>>()
     {
         Ok(error) => match *error {
+            StreamableHttpError::Client(error) if error.is_builder() => {
+                "its url isn't valid. It has to start with http:// or https://".into()
+            }
             StreamableHttpError::Client(error) => describe(error),
             StreamableHttpError::ResponseBodyTooLarge { .. } => TOO_LARGE.into(),
             StreamableHttpError::AuthRequired(_) => "401 Unauthorized".into(),

@@ -140,8 +140,8 @@ func wantMCPUsageError(t *testing.T, tables string, tools []string, env []string
 func TestR17_UnknownTool(t *testing.T) {
 	needsMCP(t)
 	path, alive := alivePipe(t)
-	// The first server already runs when the agent finds the mistake in the second one.
-	tables := stdioTable("a", "sh", "-c", "exec 3> "+path+"; "+mcpServerBin+"; true") + stdioTable("crm", mcpServerBin)
+	// The first server already runs when the agent finds the mistake in the second one. It doesn't end by itself.
+	tables := stdioTable("a", "sh", "-c", "exec 3> "+path+"; trap '' TERM INT HUP; "+mcpServerBin+"; sleep 30") + stdioTable("crm", mcpServerBin)
 	wantMCPUsageError(t, tables, []string{"a__add", "crm__add", "crm__nope"}, nil, "allowed_tools", "crm__nope")
 	if alive() {
 		t.Error("the first server still runs")
@@ -171,15 +171,16 @@ func TestR17_NotReachable(t *testing.T) {
 		}).url)
 	}
 	for name, tt := range map[string]struct{ table, want string }{
-		"missing program":       {stdioTable("crm", "/does/not/exist"), "crm"},
-		"program that ends":     {stdioTable("crm", "true"), "crm"},
-		"program that hangs":    {stdioTable("crm", "sleep", "30"), "1 second"},
-		"closed port":           {httpTable("crm", closed), "crm"},
-		"status 401":            {status(401), "401"},
-		"status 500":            {status(500), "500"},
-		"address isn't a URL":   {httpTable("crm", "localhost"), "crm"},
-		"server that hangs":     {httpTable("crm", newMockMCP(t, hangOn("server/discover", "initialize")).url), "1 second"},
-		"list of tools hangs":   {httpTable("crm", newMockMCP(t, hangOn("tools/list")).url), "1 second"},
+		"missing program":     {stdioTable("crm", "/does/not/exist"), "crm"},
+		"program that ends":   {stdioTable("crm", "true"), "crm"},
+		"program that hangs":  {stdioTable("crm", "sleep", "30"), "1 second"},
+		"closed port":         {httpTable("crm", closed), "crm"},
+		"status 401":          {status(401), "401"},
+		"status 403":          {status(403), "403"},
+		"status 500":          {status(500), "500"},
+		"address isn't a URL": {httpTable("crm", "localhost"), "url"},
+		"server that hangs":   {httpTable("crm", newMockMCP(t, hangOn("server/discover", "initialize")).url), "1 second"},
+		"list of tools hangs": {httpTable("crm", newMockMCP(t, hangOn("tools/list")).url), "1 second"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -234,6 +235,50 @@ func TestR17_OldServer(t *testing.T) {
 	wantAnswer(t, got, "done\n")
 	if results := toolResults(t, m.request(t, 1)); len(results) != 1 || results[0].text != "5" {
 		t.Errorf("results = %q, want 5", results)
+	}
+}
+
+func TestR17_UnknownVersion(t *testing.T) {
+	needsMCP(t)
+	server := newMockMCP(t, func(w http.ResponseWriter, _ *http.Request, message rpc) bool {
+		switch message.Method {
+		case "server/discover":
+			message.reply(w, `"error": {"code": -32601, "message": "method not found"}`)
+		case "initialize":
+			message.reply(w, `"result": {"protocolVersion": "1999-01-01", "capabilities": {"tools": {}}, "serverInfo": {"name": "x", "version": "1"}}`)
+		default:
+			return false
+		}
+		return true
+	})
+	got := runWithConfig(t, mcpConfig(newMockModel(t), "", httpTable("crm", server.url), "crm__add"))
+	wantTaskError(t, got, "crm", "version")
+	if strings.Contains(got.stderr, "(\"") {
+		t.Errorf("stderr = %q, want it without the code of the library", got.stderr)
+	}
+}
+
+func TestR16_ToolWithoutDescription(t *testing.T) {
+	needsMCP(t)
+	server := newMockMCP(t, func(w http.ResponseWriter, _ *http.Request, message rpc) bool {
+		if message.Method != "tools/list" {
+			return false
+		}
+		message.reply(w, `"result": {"tools": [{"name": "add", "inputSchema": {"type": "object"}}], "ttlMs": 0, "cacheScope": "private"}`)
+		return true
+	})
+	m := newMockModel(t, textReply("done"))
+	wantAnswer(t, runWithConfig(t, mcpConfig(m, "", httpTable("crm", server.url), "crm__add")), "done\n")
+	if names := toolNames(t, m.request(t, 0)); !slices.Equal(names, []string{"crm__add"}) {
+		t.Errorf("tools = %q, want crm__add", names)
+	}
+}
+
+func TestR08_PartsBeforeStructuredData(t *testing.T) {
+	needsMCP(t)
+	texts, _ := callMCP(t, "", stdioTable("crm", mcpServerBin), nil, call("crm__both", "{}"))
+	if texts[0] != "a part" {
+		t.Errorf("result = %q, want only the part", texts[0])
 	}
 }
 
@@ -336,6 +381,10 @@ func TestR17_NeverRepeatsCall(t *testing.T) {
 			if n := server.count("tools/call"); n != 1 {
 				t.Errorf("the server got %d calls, want 1", n)
 			}
+			// One GET is for messages from the server, more are attempts to go on.
+			if n := server.count(http.MethodGet); n > 1 {
+				t.Errorf("the server got %d requests with GET, want at most 1", n)
+			}
 		})
 	}
 }
@@ -353,9 +402,10 @@ func TestR17_StopsServers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			path, alive := alivePipe(t)
+			ended := filepath.Join(t.TempDir(), "ended")
 			m := newMockModel(t, child, last)
 			started := time.Now()
-			got := runWithConfig(t, mcpConfig(m, "", wrapper(path, mcpServerBin), "crm__child"))
+			got := runWithConfig(t, mcpConfig(m, "", wrapper(path, mcpServerBin+"; echo x > "+ended), "crm__child"))
 			if name == "end" {
 				wantAnswer(t, got, "done\n")
 			} else {
@@ -366,6 +416,9 @@ func TestR17_StopsServers(t *testing.T) {
 			}
 			if alive() {
 				t.Error("a program of the server still runs")
+			}
+			if _, err := os.Stat(ended); err != nil {
+				t.Errorf("the server couldn't end by itself after the end of stdin: %v", err)
 			}
 			if d := time.Since(started); d > 5*time.Second {
 				t.Errorf("the agent took %v, want about one second to stop the server", d)
@@ -386,8 +439,13 @@ func TestR17_StopsServers(t *testing.T) {
 		t.Parallel()
 		path, alive := alivePipe(t)
 		m := newMockModel(t)
-		config := mcpConfig(m, "", wrapper(path, mcpServerBin)+stdioTable("other", "false"), "crm__add", "other__add")
+		started := filepath.Join(t.TempDir(), "started")
+		first := wrapper(path, "echo x > "+started+"; trap '' TERM INT HUP; "+mcpServerBin+"; sleep 30")
+		config := mcpConfig(m, "", first+stdioTable("other", "false"), "crm__add", "other__add")
 		wantTaskError(t, runWithConfig(t, config), "other")
+		if _, err := os.Stat(started); err != nil {
+			t.Errorf("the first server by name didn't start first: %v", err)
+		}
 		if alive() {
 			t.Error("the first server still runs")
 		}
@@ -483,6 +541,20 @@ func TestR13_TokenInHeader(t *testing.T) {
 	texts, _ := callMCP(t, "", table, []string{"CRM_TOKEN=" + ownToken}, call("crm__add", addArgs))
 	if texts[0] != "5" {
 		t.Errorf("result = %q, want 5", texts[0])
+	}
+}
+
+func TestR13_ErrorsAboutTokenNameTheSetting(t *testing.T) {
+	needsMCP(t)
+	for _, variable := range []string{"", "CRM_TOKEN"} {
+		table := stdioTable("crm", mcpServerBin) + fmt.Sprintf("token_env = %q\n", variable)
+		m := newMockModel(t)
+		config := writeConfig(t, mcpConfig(m, "", table, "crm__add"))
+		got := runAgentWith(t, "", []string{"CRM_TOKEN=not-utf8-\xff"}, "--config", config, "question")
+		wantUsageError(t, got, "mcp.crm.token_env")
+		if strings.Contains(got.stderr, ":  ") {
+			t.Errorf("stderr = %q, want no empty name in it", got.stderr)
+		}
 	}
 }
 

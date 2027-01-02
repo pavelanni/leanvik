@@ -93,6 +93,10 @@ func newServer(pageSize int) *mcp.Server {
 		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{StructuredContent: map[string]any{"customer": 42}}, nil
 		})
+	server.AddTool(&mcp.Tool{Name: "both", Description: "A part and structured data", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: text("a part"), StructuredContent: map[string]any{"customer": 42}}, nil
+		})
 	return server
 }
 

@@ -2,7 +2,9 @@ package tests
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -134,7 +136,7 @@ func newMockMCP(t *testing.T, hook func(w http.ResponseWriter, r *http.Request, 
 			_, _ = io.Copy(io.Discard, r.Body) // Otherwise, the server doesn't notice that the client is gone.
 		}
 		m.mu.Lock()
-		m.methods = append(m.methods, message.Method)
+		m.methods = append(m.methods, cmp.Or(message.Method, r.Method))
 		m.mu.Unlock()
 		if hook != nil && hook(w, r, message) {
 			return
@@ -186,5 +188,8 @@ func checkMCPServer() error {
 		return nil
 	}
 	mcpServerBin = os.Getenv("LEANVIK_MCP_SERVER")
+	if mcpServerBin == "" {
+		return errors.New(`not set. "make test" sets it, and "make mcp-server" builds the program`)
+	}
 	return checkBin(mcpServerBin)
 }

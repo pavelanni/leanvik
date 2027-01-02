@@ -434,7 +434,8 @@ to come back to it.
 - **A second look:** `clippy`, and a review by someone with Rust experience before we publish.
 
 **Rough size:** 1,100 to 1,600 lines of Rust without tests, about 100 of them for skills. This is an
-estimate. If it grows past 2,000 lines, we look for something to leave out.
+estimate from before the first version. With MCP, it is about 2,600 lines. About 2,000 is guidance, not a limit:
+clear code is more important than short code.
 
 ## Other languages
 
