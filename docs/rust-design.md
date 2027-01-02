@@ -116,6 +116,8 @@ rust/                Cargo project
   src/agent.rs       messages and loop
   src/tools/         files.rs, exec.rs, and the common limit for results
   src/mcp.rs         MCP servers
+  src/group.rs       Process groups of commands and MCP servers
+  src/secrets.rs     Keeps the API key and tokens out of errors
   src/skills.rs      skills
 ```
 
@@ -206,8 +208,20 @@ PR 4 uses a YAML crate for the headers of skills, because a parser by hand was t
 `serde-saphyr` would fit better to `serde`, but it needs 11 other crates. Both gave the same result for more
 than 1,000 real skills.
 
-Only `model.rs` has an error type of its own, because it has to know which failures are temporary. Elsewhere,
-an error is only a text for a person or the model.
+Two files have an error type of their own: `model.rs` has to know which failures are temporary, and `mcp.rs` whether
+the settings are wrong. Elsewhere, an error is only a text for a person or the model.
+
+**MCP:** `mcp.rs` uses `rmcp` in its own way in four places:
+
+- **We start the programs ourselves,** and `rmcp` gets only their pipes. Its own function reads an answer that is too
+  large up to its end, and it needs up to 6 seconds to stop a program.
+- **A second attempt:** `rmcp` gives up if a server offers a list of only old versions of the protocol, as the official
+  Go SDK does over HTTP with sessions. After this one error, we connect again and ask for an old version.
+- **No repeated calls:** we switch off that `rmcp` starts a new session and sends a call again.
+- **Nothing in the background:** if a stream breaks, `rmcp` would connect again and again. We switch that off too.
+
+`group.rs` has a list of all process groups. The thread for signals needs it: if the first thread can't react, it ends
+the program itself, and Rust doesn't drop the values of other threads then.
 
 ## Working on a PR
 

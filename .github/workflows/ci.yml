@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: tests/go.mod
-          cache: false # The tests have no dependencies, so there is nothing to cache.
+          cache: false # Only the MCP server of the tests has dependencies, and they are small.
 
       - uses: golangci/golangci-lint-action@v10
         with:
@@ -72,4 +72,4 @@ jobs:
 
       - run: make blood-waits
       - run: make image IMAGE=localhost/leanvik-blood IMAGE_DIR=blood
-      - run: make test-image IMAGE=localhost/leanvik-blood
+      - run: make test-image IMAGE=localhost/leanvik-blood SCOPE=0.1

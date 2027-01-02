@@ -1,7 +1,10 @@
 mod agent;
 mod config;
+mod group;
+mod mcp;
 mod model;
 mod output;
+mod secrets;
 mod skills;
 mod tools;
 
@@ -12,6 +15,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use agent::Agent;
+use mcp::StartError;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
@@ -38,15 +42,20 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USAGE);
         }
     };
-    let result = run(&mut agent, task);
-    if let Err(message) = &result {
-        output::error(message);
-    }
-    agent.print_total();
-    match result {
+    let code = match run(&mut agent, task) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::from(EXIT_FAILED),
-    }
+        // The model got no request, so there is no total line.
+        Err(StartError::Settings(message)) => {
+            output::error(&message);
+            return ExitCode::from(EXIT_USAGE);
+        }
+        Err(StartError::Failed(message)) => {
+            output::error(&message);
+            ExitCode::from(EXIT_FAILED)
+        }
+    };
+    agent.print_total();
+    code
 }
 
 /// Reads and checks everything that the agent needs. An error means wrong usage or settings.
@@ -54,21 +63,21 @@ fn prepare() -> Result<(Agent, String), String> {
     // args_os, because args panics if an argument isn't valid UTF-8.
     let args = parse_args(std::env::args_os().skip(1))?;
     let config = config::load(&args.config)?;
-    let agent = Agent::new(config, std::env::var_os("LLM_API_KEY"))?;
+    let agent = Agent::new(config)?;
     // Last, so that wrong settings are reported without waiting for stdin.
     let task = read_task(args.task)?;
     Ok((agent, task))
 }
 
 /// Works on the task and prints the answer.
-fn run(agent: &mut Agent, task: String) -> Result<(), String> {
-    let stopped = watch_signals()?;
-    let runtime = new_runtime()?;
-    // After a signal, select drops the loop, and that stops a running command too.
+fn run(agent: &mut Agent, task: String) -> Result<(), StartError> {
+    let stopped = watch_signals().map_err(StartError::Failed)?;
+    let runtime = new_runtime().map_err(StartError::Failed)?;
+    // After a signal, select drops the loop, and that stops a running command and the MCP servers too.
     let result = runtime.block_on(async {
         tokio::select! {
             result = agent.run(task) => result,
-            Ok(name) = stopped => Err(format!("stopped by {name}")),
+            Ok(name) = stopped => Err(StartError::Failed(format!("stopped by {name}"))),
         }
     });
     // Otherwise, the runtime would wait for a name lookup that still runs.
@@ -79,7 +88,7 @@ fn run(agent: &mut Agent, task: String) -> Result<(), String> {
     let mut stdout = std::io::stdout();
     write!(stdout, "{answer}{end}")
         .and_then(|()| stdout.flush())
-        .map_err(|error| format!("printing the answer: {error}"))
+        .map_err(|error| StartError::Failed(format!("printing the answer: {error}")))
 }
 
 /// Waits for SIGINT and SIGTERM in a thread of its own. After the first one, the receiver gets its name. The
@@ -106,6 +115,8 @@ fn watch_signals() -> Result<oneshot::Receiver<&'static str>, String> {
         });
         let _ = sender.send(name);
         std::thread::sleep(SIGNAL_GRACE);
+        // exit doesn't drop the values of the main thread.
+        group::stop_all();
         std::process::exit(EXIT_FAILED.into());
     });
     Ok(receiver)

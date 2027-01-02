@@ -1,15 +1,16 @@
 //! The settings of the agent, from one TOML file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+
+use crate::secrets::API_KEY;
 
 /// All settings. The names of the fields are the keys in the file, see "Names of the settings" in
 /// SPEC.md.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "later PRs read the other fields")]
 pub struct Config {
     pub system_prompt: String,
     #[serde(default)]
@@ -46,7 +47,6 @@ pub struct Model {
 /// A table `[mcp.<server>]`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code, reason = "later PRs read the other fields")]
 pub struct McpServer {
     pub url: Option<String>,
     pub command: Option<Vec<String>>,
@@ -95,6 +95,25 @@ impl Config {
             return Err("skills_dir needs read_file in allowed_tools".into());
         }
         Ok(())
+    }
+
+    /// The allowed tools of an MCP server, without the server's name, and each one only once.
+    pub fn tools_of(&self, server: &str) -> BTreeSet<&str> {
+        // The first "__" ends the server's name, because that name can't have an underscore.
+        self.allowed_tools
+            .iter()
+            .filter_map(|tool| tool.split_once("__"))
+            .filter_map(|(name, tool)| (name == server).then_some(tool))
+            .collect()
+    }
+
+    /// The environment variables with the API key and the tokens of all MCP servers, also of those that we don't start.
+    pub fn secret_variables(&self) -> impl Iterator<Item = &str> {
+        let tokens = self
+            .mcp
+            .values()
+            .filter_map(|server| server.token_env.as_deref());
+        std::iter::once(API_KEY).chain(tokens)
     }
 
     /// Checks one name in `allowed_tools`. These names can exist:
@@ -169,24 +188,8 @@ fn check_server(name: &str, server: &McpServer) -> Result<(), String> {
     }
 }
 
-/// Settings of parts that don't exist yet. Each PR that adds a part removes its keys, and the last
-/// one removes this list.
-const NOT_SUPPORTED_YET: &[&str] = &["mcp_timeout_seconds", "mcp"];
-
 /// The smallest limit for results. The markers at the end of a result need some of it.
 const MIN_RESULT_BYTES: usize = 256;
-
-/// Refuses settings that this version would have to ignore.
-fn check_supported(text: &str) -> Result<(), String> {
-    // Config can't show whether a value was in the file or is a default, so look at the plain TOML.
-    let table: toml::Table = toml::from_str(text).map_err(|error| describe(&error, text))?;
-    for key in NOT_SUPPORTED_YET {
-        if table.contains_key(*key) {
-            return Err(format!("{key} isn't supported yet"));
-        }
-    }
-    Ok(())
-}
 
 // serde needs a function for each default that isn't the type's own one, such as an empty list.
 fn default_workspace() -> PathBuf {
@@ -214,8 +217,6 @@ pub fn load(path: &Path) -> Result<Config, String> {
     let text = std::fs::read_to_string(path).map_err(|error| in_file(error.to_string()))?;
     let config = parse(&text).map_err(in_file)?;
     config.check().map_err(in_file)?;
-    // Last, so that a wrong value is reported as wrong, and not as unsupported.
-    check_supported(&text).map_err(in_file)?;
     Ok(config)
 }
 

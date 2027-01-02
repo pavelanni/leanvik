@@ -164,11 +164,17 @@ func TestModel_ErrorResponses(t *testing.T) {
 }
 
 func TestModel_LongErrorIsCut(t *testing.T) {
-	m := newMockModel(t, reply{status: 500, body: strings.Repeat("é", 100_000)})
-	got := runWithConfig(t, m.config("")+noRetries)
-	wantTaskError(t, got, "500")
-	if len(got.stderr) > 3000 {
-		t.Errorf("stderr has %d bytes, want a short message", len(got.stderr))
+	// The agent reads only 64 KiB of an error, so the second one is complete, and the first one isn't.
+	for _, answer := range []reply{
+		{status: 500, body: strings.Repeat("é", 100_000)},
+		openAIError(500, strings.Repeat("é", 20_000)),
+	} {
+		m := newMockModel(t, answer)
+		got := runWithConfig(t, m.config("")+noRetries)
+		wantTaskError(t, got, "500")
+		if len(got.stderr) > 3000 {
+			t.Errorf("stderr has %d bytes, want a short message", len(got.stderr))
+		}
 	}
 }
 

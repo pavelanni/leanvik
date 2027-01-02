@@ -1,7 +1,7 @@
 //! Requests to the model server, with the OpenAI-compatible API for chat completions.
 
 use std::error::Error;
-use std::ffi::OsString;
+use std::rc::Rc;
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -10,16 +10,13 @@ use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::secrets::{API_KEY, Secrets};
 use crate::{config, output};
 
-/// How many characters of an error from the server we show.
-const MAX_ERROR_CHARS: usize = 1000;
 /// The largest answer, in bytes. We stop reading above it.
 const MAX_ANSWER_BYTES: usize = 16 << 20;
 /// The largest error, in bytes. Hiding the key needs many times its size.
 const MAX_ERROR_BYTES: usize = 64 << 10;
-/// A shorter key is a dummy for a local server, such as "x". Hiding it would make errors unreadable.
-const MIN_SECRET_BYTES: usize = 8;
 /// The time limit for the connection alone. Without it, we couldn't tell a timeout before the request was
 /// sent from one after it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -195,24 +192,21 @@ pub struct Client {
     url: String,
     model: String,
     max_retries: u32,
-    /// Only to remove it from errors. The requests get it from `http`.
-    api_key: Option<String>,
+    /// Only to remove them from errors. The requests get the API key from `http`.
+    secrets: Rc<Secrets>,
 }
 
 impl Client {
-    pub fn new(settings: &config::Model, api_key: Option<OsString>) -> Result<Client, String> {
-        // An empty variable is the usual way to say "no key".
-        let api_key = api_key
-            .map(OsString::into_string)
-            .transpose()
-            .map_err(|_| "LLM_API_KEY isn't valid UTF-8")?
-            // HTTP drops spaces at the end anyway. Without them, we find the key in errors.
-            .map(|key| key.trim_matches([' ', '\t']).to_string())
-            .filter(|key| !key.is_empty());
+    /// `secrets` are the API key and all tokens that errors must not show.
+    pub fn new(
+        settings: &config::Model,
+        api_key: Option<&str>,
+        secrets: Rc<Secrets>,
+    ) -> Result<Client, String> {
         let mut headers = HeaderMap::new();
-        if let Some(key) = &api_key {
+        if let Some(key) = api_key {
             let mut value = HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| "LLM_API_KEY has a character that can't be in a header")?;
+                .map_err(|_| format!("{API_KEY} has a character that can't be in a header"))?;
             // Keeps the key out of debug output.
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
@@ -233,7 +227,7 @@ impl Client {
             url: format!("{base}/chat/completions"),
             model: settings.name.clone(),
             max_retries: settings.max_retries,
-            api_key,
+            secrets,
         })
     }
 
@@ -249,11 +243,11 @@ impl Client {
                     retry_after,
                 }) if retry < self.max_retries => (message, retry_after),
                 Err(RequestError::Temporary { message, .. } | RequestError::Permanent(message)) => {
-                    return Err(self.clean(&format!("model server: {message}")));
+                    return Err(self.secrets.clean(&format!("model server: {message}")));
                 }
             };
             let Some(wait) = wait_before(retry, retry_after) else {
-                return Err(self.clean(&format!(
+                return Err(self.secrets.clean(&format!(
                     "model server: it asks to wait longer than {} seconds: {message}",
                     MAX_RETRY_AFTER.as_secs(),
                 )));
@@ -261,7 +255,7 @@ impl Client {
             let seconds = wait.as_secs();
             output::warning(&format!(
                 "{}: trying again in {seconds} {}",
-                self.clean(&format!("model server: {message}")),
+                self.secrets.clean(&format!("model server: {message}")),
                 if seconds == 1 { "second" } else { "seconds" },
             ));
             tokio::time::sleep(wait).await;
@@ -358,18 +352,6 @@ impl Client {
             },
         })
     }
-
-    /// Prepares an error for stderr: without the API key, and not too long. Some servers repeat the key.
-    fn clean(&self, message: &str) -> String {
-        let mut message = message.to_string();
-        // Before the cut, which could leave a part of the key.
-        if let Some(key) = &self.api_key
-            && key.len() >= MIN_SECRET_BYTES
-        {
-            message = hide(&message, key);
-        }
-        message.chars().take(MAX_ERROR_CHARS).collect()
-    }
 }
 
 /// Shown in place of an error that is too large. We don't cut it, because that could leave a part of the key.
@@ -411,73 +393,6 @@ fn seconds(header: &HeaderValue) -> Option<Duration> {
     Some(Duration::from_secs(text.parse().unwrap_or(u64::MAX)))
 }
 
-/// How often a text can be escaped so that we still find the key. Each time makes the codes much longer.
-const ESCAPE_LEVELS: usize = 16;
-
-/// Replaces the key, also where it is escaped as in JSON, once or several times. We look for it in the text, then
-/// undo one level of escaping, look again, and so on.
-fn hide(text: &str, key: &str) -> String {
-    let mut level = text.as_bytes().to_vec();
-    // For each byte of `level`, where it starts in the text. At the end, the length of the text.
-    let mut starts: Vec<usize> = (0..=text.len()).collect();
-    let mut found = Vec::new();
-    for _ in 0..=ESCAPE_LEVELS {
-        for (at, part) in level.windows(key.len()).enumerate() {
-            if part == key.as_bytes() {
-                found.push((starts[at], starts[at + key.len()]));
-            }
-        }
-        if !unescape(&mut level, &mut starts) {
-            break;
-        }
-    }
-    found.sort_unstable();
-
-    let mut hidden = String::new();
-    let mut done = 0;
-    for (start, end) in found {
-        // The same place can be found on several levels, with or without the backslashes before it.
-        if start >= done {
-            hidden.push_str(&text[done..start]);
-            hidden.push_str("[key]");
-        }
-        done = done.max(end);
-    }
-    hidden + &text[done..]
-}
-
-/// Undoes one level of escaping, and returns false if there was none. A key has only ASCII characters, because it
-/// has to be in a header. So codes for other characters stay as they are.
-fn unescape(level: &mut Vec<u8>, starts: &mut Vec<usize>) -> bool {
-    let (mut from, mut to) = (0, 0);
-    while from < level.len() {
-        let (byte, size) = match level[from..] {
-            [b'\\', b'u', ..] => match ascii_code(&level[from + 2..]) {
-                Some(byte) => (byte, 6),
-                None => (b'\\', 1),
-            },
-            [b'\\', b't', ..] => (b'\t', 2),
-            [b'\\', byte, ..] => (byte, 2),
-            [byte, ..] => (byte, 1),
-            [] => break,
-        };
-        (level[to], starts[to]) = (byte, starts[from]);
-        from += size;
-        to += 1;
-    }
-    starts[to] = starts[from];
-    level.truncate(to);
-    starts.truncate(to + 1);
-    to < from
-}
-
-/// Reads the four digits of a code such as `\u002f`, if it stands for an ASCII character.
-fn ascii_code(digits: &[u8]) -> Option<u8> {
-    let digits = std::str::from_utf8(digits.get(..4)?).ok()?;
-    let code = u8::from_str_radix(digits, 16).ok()?;
-    code.is_ascii().then_some(code)
-}
-
 /// Finds the message in the body of an error: `error.message` if it is JSON in OpenAI's format, or else the
 /// whole body.
 fn error_text(body: &[u8]) -> String {
@@ -493,7 +408,7 @@ fn error_text(body: &[u8]) -> String {
 
 /// Describes a failed request with all its causes, because reqwest's own text often has only "error
 /// sending request". Without the address, because errors never show values from the settings.
-fn describe(error: reqwest::Error) -> String {
+pub fn describe(error: reqwest::Error) -> String {
     let error = error.without_url();
     let mut text = error.to_string();
     let mut source = error.source();
@@ -515,36 +430,6 @@ mod tests {
             .collect();
         assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
         assert_eq!(wait_before(u32::MAX, None), Some(MAX_WAIT));
-    }
-
-    #[test]
-    fn hides_the_key_in_every_form() {
-        let key = r#"a/b"c\d"#;
-        for text in [
-            r#"a/b"c\d"#,
-            r#"a\/b\"c\\d"#,
-            r"\u0061\u002F\u0062\u0022\u0063\u005c\u0064",
-            // Escaped twice.
-            r#"a\\/b\\\"c\\\\d"#,
-            r"\\u0061\\u002F\\u0062\\u0022\\u0063\\u005c\\u0064",
-            // Escaped twice, and the backslashes are codes too.
-            r"\u005cu0061/b\u005c\u0022c\u005c\u005cd",
-        ] {
-            assert_eq!(hide(&format!("é {text} é"), key), "é [key] é", "{text}");
-        }
-        // The only control character that a header can have.
-        assert_eq!(hide(r"a\tb a\u0009b a\\tb", "a\tb"), "[key] [key] [key]");
-        // A key with two backslashes, as it is and escaped.
-        assert_eq!(
-            hide(r"a\\b a\\\\b a\u005c\u005cb a\b", r"a\\b"),
-            r"[key] [key] [key] a\b"
-        );
-        // Not the time that a comparison from each backslash would need.
-        let long = "\\".repeat(1_000_000);
-        assert_eq!(hide(&long, key), long);
-        for text in [r"a/b", r"a\u002", r"a\u00é", r"\", "é"] {
-            assert_eq!(hide(text, key), text);
-        }
     }
 
     #[test]
