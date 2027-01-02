@@ -1,7 +1,7 @@
 /// Leanvik in Blood: a small AI agent for one task.
 Package {
     name: "leanvik"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "leanvik.main"
     // Changed only on purpose, see docs/blood-design.md. Containerfile has the same version.
     toolchain: "0.0.29"
