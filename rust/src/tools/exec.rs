@@ -6,7 +6,6 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
@@ -15,6 +14,8 @@ use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 
 use super::TRUNCATED;
+use crate::group::Group;
+use crate::secrets::API_KEY;
 
 /// How long we read the output after we stopped the group. Usually it ends at once. But a program outside the
 /// group, for example in its own session, can keep it open.
@@ -77,27 +78,6 @@ pub async fn exec(
     Ok(output.into_result(&marker))
 }
 
-/// How often we send the signal to a group. In our tests, two times were always enough.
-const KILL_ATTEMPTS: u32 = 20;
-
-/// A process group. Dropping it stops all its programs. That also happens if the task itself is stopped while
-/// `exec` waits, because Rust then drops the values of `exec`.
-struct Group(Pid);
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        // SIGKILL, because programs can ignore the other signals. An error means that all have ended. On macOS,
-        // the signal can miss a program that is just being started, so repeat it. Not forever, because on Linux
-        // there is no error while an ended program still waits for its parent.
-        for _ in 0..KILL_ATTEMPTS {
-            if kill_process_group(self.0, Signal::KILL).is_err() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-}
-
 /// Starts the shell in its own process group. Returns both with the reading end of one pipe for stdout and
 /// stderr, so that both stay in order.
 fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Group, Receiver)> {
@@ -109,18 +89,14 @@ fn start(workspace: &Path, command: &str) -> std::io::Result<(Child, Group, Rece
         .arg("-c")
         .arg(command)
         .current_dir(workspace)
-        .env_remove("LLM_API_KEY")
+        .env_remove(API_KEY)
         // 0: a new group with the ID of the shell.
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(writer.try_clone()?)
         .stderr(writer)
         .spawn()?;
-    let group = child
-        .id()
-        .and_then(|id| Pid::from_raw(id.cast_signed()))
-        .map(Group)
-        .ok_or_else(|| std::io::Error::other("the shell has no process ID"))?;
+    let group = Group::of(&child)?;
     Ok((child, group, pipe))
 }
 

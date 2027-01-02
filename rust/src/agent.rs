@@ -1,12 +1,13 @@
 //! The messages of one task, and the loop.
 
-use std::ffi::OsString;
 use std::io::Write;
+use std::rc::Rc;
 use std::time::Instant;
 
 use crate::config::Config;
 use crate::model::{Client, Finish, Message, ToolCall, Usage};
 use crate::output;
+use crate::secrets::{self, Secrets};
 use crate::skills;
 use crate::tools::{self, Tools};
 
@@ -35,8 +36,10 @@ pub struct Agent {
 
 impl Agent {
     /// Prepares the agent. An error means that the settings are wrong.
-    pub fn new(config: Config, api_key: Option<OsString>) -> Result<Agent, String> {
-        let model = Client::new(&config.model, api_key)?;
+    pub fn new(config: Config) -> Result<Agent, String> {
+        let api_key = secrets::read(secrets::API_KEY)?;
+        let secrets = Rc::new(Secrets::new(api_key.clone()));
+        let model = Client::new(&config.model, api_key.as_deref(), secrets)?;
         let skills = config.skills_dir.as_deref().map(skills::load).transpose()?;
         Ok(Agent {
             model,

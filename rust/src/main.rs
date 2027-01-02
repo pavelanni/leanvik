@@ -1,7 +1,9 @@
 mod agent;
 mod config;
+mod group;
 mod model;
 mod output;
+mod secrets;
 mod skills;
 mod tools;
 
@@ -54,7 +56,7 @@ fn prepare() -> Result<(Agent, String), String> {
     // args_os, because args panics if an argument isn't valid UTF-8.
     let args = parse_args(std::env::args_os().skip(1))?;
     let config = config::load(&args.config)?;
-    let agent = Agent::new(config, std::env::var_os("LLM_API_KEY"))?;
+    let agent = Agent::new(config)?;
     // Last, so that wrong settings are reported without waiting for stdin.
     let task = read_task(args.task)?;
     Ok((agent, task))
