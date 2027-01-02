@@ -192,10 +192,17 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 	for _, c := range hyphens {
 		fmt.Fprintf(&escaped, `\u%04x`, c)
 	}
+	// One level for the JSON of the answer. The agent adds it again when it shows the whole answer.
+	nineTimes := `ab"cd-1234567890`
+	for range 9 {
+		nineTimes = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(nineTimes)
+	}
 	for name, tt := range map[string]struct {
 		key   string
 		reply reply
 	}{
+		"escaped nine times, in JSON": {`ab"cd-1234567890`, reply{status: 401, body: `{"detail": "` + nineTimes + `"}`}},
+		"backslash in the key":        {`\bcd-1234567890`, reply{status: 401, body: `wrong key \\bcd-1234567890`}},
 		"status 200, wrong type":      {key, reply{body: `{"choices": "wrong key ` + key + `"}`}},
 		"status 200, only text":       {key, reply{body: `"wrong key ` + key + `"`}},
 		"escaped slash":               {key, reply{status: 401, body: `{"detail": "wrong key ab\/cd-1234567890"}`}},
@@ -204,12 +211,16 @@ func TestModel_HidesAPIKeyInAnyAnswer(t *testing.T) {
 		"space after the key":         {key + " ", openAIError(401, "wrong key '"+key+"'")},
 		"escaped letters and hyphens": {hyphens, reply{status: 401, body: `wrong key \u0061b\u002dc\u0064-1234567890`}},
 		"everything escaped":          {hyphens, reply{status: 401, body: "wrong key " + escaped.String()}},
+		"escaped twice":               {hyphens, reply{status: 401, body: `wrong key \\u0061b\\u002dcd-1234567890`}},
+		"escaped twice, in JSON":      {hyphens, reply{status: 401, body: `{"detail": "wrong key \\u0061b\\u002dcd-1234567890"}`}},
+		"escaped twice, all as codes": {hyphens, reply{status: 401, body: `wrong key \u005cu0061b\u005c\u0075002dcd-1234567890`}},
+		"escaped three times":         {`ab"/d-1234567890`, reply{status: 401, body: `wrong key ab\\\\u0022\\\\u002Fd-1234567890 and ab\\\\\\\"\\\\/d-1234567890`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMockModel(t, tt.reply)
 			got := runWithKey(t, m.config(""), tt.key)
 			wantTaskError(t, got, "[key]")
-			for _, part := range []string{"d-1234567890", "1234567890", `\u00`} {
+			for _, part := range []string{"d-1234567890", "1234567890", `\u00`, `\[key]`} {
 				if strings.Contains(got.stderr, part) {
 					t.Errorf("stderr = %q, want it without the key", got.stderr)
 				}

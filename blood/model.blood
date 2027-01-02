@@ -332,45 +332,78 @@ priv fn model.clean(message: str, key: Option<str>) -> str {
     first_chars(text, MAX_ERROR_CHARS)
 }
 
-/// Replaces the key, also where it is escaped as in JSON. Each character can be written in several ways, for example `/`,
-/// `\/` or `\u002f`, so we compare one after the other. A key has only ASCII characters, because it has to be in
-/// a header.
+/// How often a text can be escaped so that we still find the key. Each time makes the codes much longer.
+priv const ESCAPE_LEVELS: u64 = 16
+
+/// Replaces the key, also where it is escaped as in JSON, once or several times. We look for it in the text, then undo one
+/// level of escaping, look again, and so on.
 pub fn model.hide(text: str, key: str) -> str {
     let bytes = std.bytes.of_str(text)
     let secret = std.bytes.of_str(key)
-    let hidden = std.bytes.Bytes.new()
-    let at: u64 = 0
-    while at < bytes.len() {
-        if after_key(bytes, at, secret) is .Some(after) {
-            hidden.push_str("[key]")
-            at = after
-        } else {
-            hidden.push_byte(bytes[at])
+    let level = bytes.clone()
+    // For each byte of `level`, where it starts in the text. At the end, the length of the text.
+    let starts: Vec<u64> = []
+    for at in 0..bytes.len() + 1 { starts.push(at) }
+    let found: Vec<(u64, u64)> = []
+    for _ in 0..ESCAPE_LEVELS + 1 {
+        let at: u64 = 0
+        while at + secret.len() <= level.len() {
+            if level[at] == secret[0] && level[at..at + secret.len()] == secret[..] {
+                found.push((starts[at], starts[at + secret.len()]))
+            }
             at += 1
         }
+        let size = level.len()
+        let (decoded, places) = unescape(level, starts)
+        level = decoded
+        starts = places
+        if level.len() == size { break }
     }
+    std.slice.sort_unstable(mut found)
+
+    let hidden = std.bytes.Bytes.new()
+    let done: u64 = 0
+    for (start, end) in found {
+        // The same place can be found on several levels, with or without the backslashes before it.
+        if start >= done {
+            hidden.push_bytes(bytes[done..start])
+            hidden.push_str("[key]")
+        }
+        done = std.num.max(done, end)
+    }
+    hidden.push_bytes(bytes[done..])
     (move hidden).into_str_lossy()
 }
 
-/// The position after the key, if the key starts at `start`.
-priv fn after_key(text: [u8], start: u64, key: [u8]) -> Option<u64> {
-    let at = start
-    for c in key {
-        if at + 1 < text.len() && text[at] == '\\' {
-            if text[at + 1] == 'u' && at + 6 <= text.len() && hex(text[at + 2..at + 6]) == .Some(c.to_u64()) {
-                at += 6
-                continue
-            }
-            let short = if c == '\t' { 't' } else { c }
-            if text[at + 1] == short {
-                at += 2
-                continue
+/// Undoes one level of escaping. A key has only ASCII characters, because it has to be in a header. So codes for other
+/// characters stay as they are.
+priv fn unescape(level: [u8], starts: [u64]) -> (Vec<u8>, Vec<u64>) {
+    let bytes: Vec<u8> = []
+    let places: Vec<u64> = []
+    let at: u64 = 0
+    while at < level.len() {
+        let byte = level[at]
+        let size: u64 = 1
+        if byte == '\\' && at + 1 < level.len() {
+            let next = level[at + 1]
+            if next != 'u' {
+                byte = if next == 't' { '\t' } else { next }
+                size = 2
+            } else if at + 6 <= level.len() {
+                if hex(level[at + 2..at + 6]) is .Some(code) {
+                    if code < 128 {
+                        byte = code.to_u8()
+                        size = 6
+                    }
+                }
             }
         }
-        if at >= text.len() || text[at] != c { return .None }
-        at += 1
+        bytes.push(byte)
+        places.push(starts[at])
+        at += size
     }
-    .Some(at)
+    places.push(starts[at])
+    (bytes, places)
 }
 
 priv fn hex(digits: [u8]) -> Option<u64> {
