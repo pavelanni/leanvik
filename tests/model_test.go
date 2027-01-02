@@ -363,8 +363,7 @@ func TestR23_LargeAnswer(t *testing.T) {
 // The last byte comes together with the end of the answer.
 func TestR23_LargeAnswerAtOnce(t *testing.T) {
 	large := textReply("42")
-	large.body += strings.Repeat(" ", maxAnswer+1-len(large.body))
-	large.close = true
+	large.size, large.close = maxAnswer+1, true
 	m := newMockModel(t, large)
 	wantTaskError(t, runWithConfig(t, m.config("")), "16 MiB")
 }

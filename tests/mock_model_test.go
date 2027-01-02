@@ -19,7 +19,7 @@ import (
 type reply struct {
 	status int // 0 means 200
 	body   string
-	size   int    // If it is larger than the body, the server fills the rest with fill. Not together with close.
+	size   int    // If it is larger than the body, the server fills the rest with fill.
 	fill   string // Only ASCII, because the end can cut it. Empty means a space, which JSON allows at the end.
 	header map[string]string
 	delay  time.Duration // Ends early if the client is gone.
@@ -50,11 +50,6 @@ type mockModel struct {
 // there are replies, or fewer.
 func newMockModel(t *testing.T, replies ...reply) *mockModel {
 	t.Helper()
-	for _, r := range replies {
-		if r.close && r.size > 0 {
-			t.Fatal("a reply with close can't have a size")
-		}
-	}
 	m := &mockModel{replies: replies}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.serve(t, w, r)
@@ -102,7 +97,7 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 		panic(http.ErrAbortHandler)
 	}
 	if next.close {
-		sendAndClose(t, w, next.body)
+		sendAndClose(t, w, next)
 		return
 	}
 	for name, value := range next.header {
@@ -123,8 +118,8 @@ func (m *mockModel) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// sendRest fills the answer up to its size. It sends parts, so that a large answer needs no memory here, and stops if the
-// client is gone.
+// sendRest fills the answer up to its size. It stops if the client is gone. It sends parts, because the tests must not
+// need much memory: Linux counts it as memory of the agent too, see maxRSS.
 func (r reply) sendRest(w io.Writer) {
 	fill := r.fill
 	if fill == "" {
@@ -140,7 +135,7 @@ func (r reply) sendRest(w io.Writer) {
 
 // sendAndClose sends a complete answer and then closes the connection. The server of net/http would announce this
 // with "Connection: close".
-func sendAndClose(t *testing.T, w http.ResponseWriter, body string) {
+func sendAndClose(t *testing.T, w http.ResponseWriter, r reply) {
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		t.Errorf("taking over the connection: %v", err)
@@ -151,9 +146,11 @@ func sendAndClose(t *testing.T, w http.ResponseWriter, body string) {
 		time.Sleep(5 * time.Millisecond)
 		_ = conn.Close()
 	}()
-	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+	size := max(r.size, len(r.body))
+	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", size, r.body); err != nil {
 		t.Errorf("sending the answer: %v", err)
 	}
+	r.sendRest(conn)
 }
 
 // request returns the request with this index. It stops the test if the agent didn't send it.

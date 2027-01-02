@@ -41,6 +41,11 @@ test allows less than 100.
   message in the answer, not with the whole answer. Then with both, in some cases. Now there is one condition, and
   it depends only on the answer. It is also the shortest code of the three.
 
+- **A new test broke an old one, only on Linux.** It kept an answer of 16 MiB in memory. Linux counts the memory of
+  the tests as memory of the program that they start, so another test reported that the agent needs too much. We
+  checked this with a small program. Now the tests send large answers in parts. Our tests in containers found it
+  before we merged.
+
 ## Two reviews by other AI models
 
 Ergo reviewed the PR first. Then GLM-5.3 reviewed it again, with the fixes:
