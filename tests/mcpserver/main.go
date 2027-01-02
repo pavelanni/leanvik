@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -54,14 +53,8 @@ func newServer(pageSize int) *mcp.Server {
 	add(server, "add", "Add two numbers", func(_ context.Context, in numbers) ([]mcp.Content, error) {
 		return text(fmt.Sprint(in.A + in.B)), nil
 	})
-	add(server, "env", "Names of the environment variables", func(context.Context, nothing) ([]mcp.Content, error) {
-		var names []string
-		for _, entry := range os.Environ() {
-			name, _, _ := strings.Cut(entry, "=")
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		return text(strings.Join(names, " ")), nil
+	add(server, "env", "The environment variables", func(context.Context, nothing) ([]mcp.Content, error) {
+		return text(strings.Join(os.Environ(), "\n") + "\n"), nil
 	})
 	add(server, "fail", "Always fails, with this text", func(_ context.Context, in message) ([]mcp.Content, error) {
 		return nil, errors.New(cmp.Or(in.Text, "no customer 42"))
@@ -110,7 +103,7 @@ func main() {
 	token := flag.String("token", "", "the token that each HTTP request needs")
 	pageSize := flag.Int("page-size", 0, "how many tools a page of the list has")
 	noise := flag.Bool("noise", false, "print log lines to stdout, which is only for the protocol")
-	old := flag.String("old", "", "a server without the SDK: plain, endless-list or flood, see old.go")
+	old := flag.String("old", "", "a server without the SDK: plain or flood, see old.go")
 	flag.Parse()
 
 	if *noise {

@@ -79,12 +79,40 @@ func TestR16_EndlessToolPages(t *testing.T) {
 		if message.Method != "tools/list" {
 			return false
 		}
-		time.Sleep(time.Millisecond) // So that the list doesn't fill the memory of a fast agent.
+		time.Sleep(time.Millisecond) // So that a fast agent isn't busy all the time.
 		message.reply(w, `"result": {"tools": [{"name": "add", "inputSchema": {"type": "object"}}], "nextCursor": "more"}`)
 		return true
 	})
 	model := newMockModel(t)
-	wantTaskError(t, runWithConfig(t, mcpConfig(model, "mcp_timeout_seconds = 1\n", httpTable("crm", m.url), "crm__add")), "crm")
+	wantTaskError(t, runWithConfig(t, mcpConfig(model, "mcp_timeout_seconds = 1\n", httpTable("crm", m.url), "crm__add")), "crm", "1 second")
+}
+
+// More pages than the library reads by itself. The agent keeps only the tools that it needs.
+func TestR16_ManyLargeToolPages(t *testing.T) {
+	needsMCP(t)
+	const pages = 70
+	page := 0
+	m := newMockMCP(t, func(w http.ResponseWriter, _ *http.Request, message rpc) bool {
+		if message.Method != "tools/list" {
+			return false
+		}
+		page++
+		name, next := fmt.Sprint("tool", page), `, "nextCursor": "more"`
+		if page == pages {
+			name, next = "add", ""
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc": "2.0", "id": %s, "result": {"tools": [{"name": %q, "inputSchema": {"type": "object"}, "description": "`, message.ID, name)
+		reply{size: 2 << 20, fill: "a"}.sendRest(w)
+		_, _ = fmt.Fprintf(w, `"}], "ttlMs": 60000, "cacheScope": "private"%s}}`, next)
+		return true
+	})
+	model := newMockModel(t, textReply("done"))
+	got := runWithConfig(t, mcpConfig(model, "", httpTable("crm", m.url), "crm__add"))
+	wantAnswer(t, got, "done\n")
+	if got.maxRSS > 100<<20 {
+		t.Errorf("the agent used %d MiB, want less than 100", got.maxRSS>>20)
+	}
 }
 
 func TestR08_MCPToolNotAllowed(t *testing.T) {
@@ -152,7 +180,6 @@ func TestR17_NotReachable(t *testing.T) {
 		"address isn't a URL":   {httpTable("crm", "localhost"), "crm"},
 		"server that hangs":     {httpTable("crm", newMockMCP(t, hangOn("server/discover", "initialize")).url), "1 second"},
 		"list of tools hangs":   {httpTable("crm", newMockMCP(t, hangOn("tools/list")).url), "1 second"},
-		"endless list of tools": {stdioTable("crm", mcpServerBin, "-old", "endless-list"), "crm"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -207,6 +234,34 @@ func TestR17_OldServer(t *testing.T) {
 	wantAnswer(t, got, "done\n")
 	if results := toolResults(t, m.request(t, 1)); len(results) != 1 || results[0].text != "5" {
 		t.Errorf("results = %q, want 5", results)
+	}
+}
+
+// The newest version has no handshake any more, so a server can refuse it there.
+func TestR17_VersionOfOldHandshake(t *testing.T) {
+	needsMCP(t)
+	const listOfVersions = `"error": {"code": -32022, "message": "unsupported", "data": {"supported": ["2025-06-18"], "requested": "2026-07-28"}}`
+	for name, discover := range map[string]string{
+		"unknown request":      `"error": {"code": -32601, "message": "method not found"}`,
+		"list of old versions": listOfVersions,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newMockMCP(t, func(w http.ResponseWriter, _ *http.Request, message rpc) bool {
+				switch {
+				case message.Method == "server/discover":
+					message.reply(w, discover)
+				case message.Method == "initialize" && message.Params.ProtocolVersion == "2026-07-28":
+					message.reply(w, listOfVersions)
+				default:
+					return false
+				}
+				return true
+			})
+			texts, _ := callMCP(t, "", httpTable("crm", server.url), nil, call("crm__add", addArgs))
+			if texts[0] != "5" {
+				t.Errorf("result = %q, want 5", texts[0])
+			}
+		})
 	}
 }
 
@@ -403,14 +458,21 @@ func TestR13_OnlyOwnToken(t *testing.T) {
 		stdioTable("b", mcpServerBin) +
 		stdioTable("unused", mcpServerBin) + "token_env = \"UNUSED_TOKEN\"\n"
 	env := []string{"LLM_API_KEY=secret-key-123", "A_TOKEN=" + ownToken, "UNUSED_TOKEN=" + otherToken, "VISIBLE=yes"}
-	texts, _ := callMCP(t, "", tables, env, call("a__env", "{}"), call("b__env", "{}"), call("exec", `{"command": "env | cut -d= -f1 | tr '\n' ' '"}`))
+	texts, _ := callMCP(t, "", tables, env, call("a__env", "{}"), call("b__env", "{}"), call("exec", `{"command": "env"}`))
+	if !strings.Contains(texts[0], "A_TOKEN="+ownToken+"\n") {
+		t.Error("the server a didn't get the value of A_TOKEN")
+	}
 	for i, want := range []bool{true, false, false} {
-		names := strings.Fields(texts[i])
+		var names []string
+		for line := range strings.Lines(texts[i]) {
+			name, _, _ := strings.Cut(strings.TrimSpace(line), "=")
+			names = append(names, name)
+		}
 		if slices.Contains(names, "A_TOKEN") != want {
-			t.Errorf("result %d = %q, want A_TOKEN in it: %v", i, texts[i], want)
+			t.Errorf("result %d has the variables %q, want A_TOKEN in it: %v", i, names, want)
 		}
 		if !slices.Contains(names, "VISIBLE") || slices.Contains(names, "LLM_API_KEY") || slices.Contains(names, "UNUSED_TOKEN") {
-			t.Errorf("result %d = %q, want VISIBLE and no other secret", i, texts[i])
+			t.Errorf("result %d has the variables %q, want VISIBLE and no other secret", i, names)
 		}
 	}
 }
@@ -421,6 +483,17 @@ func TestR13_TokenInHeader(t *testing.T) {
 	texts, _ := callMCP(t, "", table, []string{"CRM_TOKEN=" + ownToken}, call("crm__add", addArgs))
 	if texts[0] != "5" {
 		t.Errorf("result = %q, want 5", texts[0])
+	}
+}
+
+// Only spaces around the API key don't count.
+func TestR13_TokenKeepsSpaces(t *testing.T) {
+	needsMCP(t)
+	const token = " dummy token "
+	table := stdioTable("crm", mcpServerBin) + "token_env = \"CRM_TOKEN\"\n"
+	texts, _ := callMCP(t, "", table, []string{"CRM_TOKEN=" + token}, call("crm__env", "{}"))
+	if !strings.Contains(texts[0], "CRM_TOKEN="+token+"\n") {
+		t.Error("the server didn't get the token with its spaces")
 	}
 }
 
@@ -506,8 +579,59 @@ func TestR13_HidesMCPToken(t *testing.T) {
 func TestR13_ShortMCPTokenIsNoSecret(t *testing.T) {
 	needsMCP(t)
 	table := stdioTable("crm", mcpServerBin) + "token_env = \"CRM_TOKEN\"\n"
-	texts, _ := callMCP(t, "", table, []string{"CRM_TOKEN=x"}, call("crm__fail", `{"text": "maximum exceeded"}`))
-	wantFailedCall(t, texts[0], "maximum exceeded")
+	// The second one has more than 8 bytes, but fewer than 8 characters.
+	for token, text := range map[string]string{"x": "maximum exceeded", "ééééé": "wrong token ééééé"} {
+		texts, _ := callMCP(t, "", table, []string{"CRM_TOKEN=" + token}, call("crm__fail", args(map[string]any{"text": text})))
+		wantFailedCall(t, texts[0], text)
+	}
+}
+
+// A server with stdio can get a token that a header couldn't have, for example a file with a key.
+func TestR13_HidesTokenWithAnyCharacter(t *testing.T) {
+	needsMCP(t)
+	const token = "first\n\r\t\b\f é 😀 last"
+	table := stdioTable("crm", mcpServerBin) + "token_env = \"CRM_TOKEN\"\n"
+	for name, text := range map[string]string{
+		"plain":         "wrong token " + token,
+		"escaped":       `wrong token first\n\r\t\b\f é 😀 last`,
+		"codes":         `wrong token first\u000a\u000D\u0009\u0008\u000c \u00e9 \ud83d\uDE00 last`,
+		"escaped twice": `wrong token first\\n\\r\\t\\b\\f \\u00e9 \\ud83d\\ude00 last`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			texts, _ := callMCP(t, "", table, []string{"CRM_TOKEN=" + token}, call("crm__fail", args(map[string]any{"text": text})))
+			if texts[0] != "error: wrong token [key]" {
+				t.Errorf("result = %q, want [key] in place of the token", texts[0])
+			}
+		})
+	}
+}
+
+// The cut is in the middle of a token. The rest of the text is too large to look for tokens in all of it.
+func TestR13_HidesTokenInLargeError(t *testing.T) {
+	needsMCP(t)
+	const token = "ab-cd-1234567890"
+	server := newMockMCP(t, func(w http.ResponseWriter, _ *http.Request, message rpc) bool {
+		if message.Method != "tools/call" {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc": "2.0", "id": %s, "result": {"isError": true, "content": [{"type": "text", "text": "x`, message.ID)
+		reply{size: 15 << 20, fill: token}.sendRest(w)
+		_, _ = io.WriteString(w, `"}]}}`)
+		return true
+	})
+	table := httpTable("crm", server.url) + "token_env = \"CRM_TOKEN\"\n"
+	texts, got := callMCP(t, "", table, []string{"CRM_TOKEN=" + token}, call("crm__add", "{}"))
+	wantFailedCall(t, texts[0], "x[key]")
+	if !strings.HasSuffix(texts[0], "\n[truncated]") {
+		t.Errorf("the result ends with %q, want [truncated]", texts[0][max(0, len(texts[0])-20):])
+	}
+	if rest := strings.ReplaceAll(texts[0], "[key]", ""); strings.ContainsAny(strings.TrimSuffix(rest, "[truncated]"), "1234567890-") {
+		t.Errorf("result without [key] = %q, want no part of the token", rest)
+	}
+	if got.maxRSS > 120<<20 {
+		t.Errorf("the agent used %d MiB, want less than 120", got.maxRSS>>20)
+	}
 }
 
 func TestR13_MCPRedirect(t *testing.T) {
@@ -590,6 +714,20 @@ func TestR23_LargeMCPAnswer(t *testing.T) {
 			t.Errorf("the agent used %d MiB, want less than 100", got.maxRSS>>20)
 		}
 	})
+}
+
+func TestR23_LargeMCPError(t *testing.T) {
+	needsMCP(t)
+	server := newMockMCP(t, func(w http.ResponseWriter, _ *http.Request, message rpc) bool {
+		if message.Method != "tools/call" {
+			return false
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		reply{size: 100_000, fill: "a"}.sendRest(w)
+		return true
+	})
+	texts, _ := callMCP(t, "max_result_bytes = 200000\n", httpTable("crm", server.url), nil, call("crm__add", "{}"))
+	wantFailedCall(t, texts[0], "400", strings.Repeat("a", 100_000))
 }
 
 // The server never stops sending, so the agent has to stop reading long before the time limit.

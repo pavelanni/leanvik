@@ -109,6 +109,9 @@ func callMCP(t *testing.T, top, tables string, env []string, calls ...toolCall) 
 type rpc struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
+	Params struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	} `json:"params"`
 }
 
 // mockMCP is an MCP server with Streamable HTTP for the protocol of 2025 that can misbehave. It has the tool add.

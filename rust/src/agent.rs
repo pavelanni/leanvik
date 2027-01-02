@@ -42,10 +42,11 @@ pub struct Agent {
 impl Agent {
     /// Prepares the agent. An error means that the settings are wrong.
     pub fn new(config: Config) -> Result<Agent, String> {
-        let api_key = secrets::read(secrets::API_KEY)?;
+        let api_key = secrets::read(secrets::API_KEY)?
+            .map(|key| secrets::trim(&key).to_string())
+            .filter(|key| !key.is_empty());
         let tokens = mcp::tokens(&config)?;
-        let all = api_key.iter().chain(tokens.values()).cloned();
-        let secrets = Rc::new(Secrets::new(all));
+        let secrets = Rc::new(Secrets::new(api_key.iter().chain(tokens.values())));
         let model = Client::new(&config.model, api_key.as_deref(), secrets.clone())?;
         let skills = config.skills_dir.as_deref().map(skills::load).transpose()?;
         Ok(Agent {

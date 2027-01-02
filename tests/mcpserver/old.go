@@ -12,7 +12,6 @@ import (
 // answer requests that it doesn't know, such as server/discover. The modes:
 //
 //   - plain: only that.
-//   - endless-list: each page of the list of tools says that there is one more.
 //   - flood: the answer to a call never ends.
 func serveOld(mode string) error {
 	input := bufio.NewReader(os.Stdin)
@@ -33,11 +32,7 @@ func serveOld(mode string) error {
 		case "initialize":
 			result = `{"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "old", "version": "1"}}`
 		case "tools/list":
-			next := ""
-			if mode == "endless-list" {
-				next = `, "nextCursor": "more"`
-			}
-			result = `{"tools": [{"name": "add", "description": "Always 5", "inputSchema": {"type": "object"}}]` + next + `}`
+			result = `{"tools": [{"name": "add", "description": "Always 5", "inputSchema": {"type": "object"}}]}`
 		case "tools/call":
 			result = `{"content": [{"type": "text", "text": "5"}]}`
 			if mode == "flood" {

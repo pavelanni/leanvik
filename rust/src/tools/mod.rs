@@ -143,7 +143,14 @@ impl Tools {
             // The settings allow no other names without "__".
             _ => {
                 let (server, tool) = name.split_once("__").unwrap_or((name, ""));
-                servers.call(server, tool, parse_object(arguments)?).await
+                servers
+                    .call(
+                        server,
+                        tool,
+                        parse_object(arguments)?,
+                        self.max_result_bytes,
+                    )
+                    .await
             }
         }
     }

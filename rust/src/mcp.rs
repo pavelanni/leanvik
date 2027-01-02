@@ -14,10 +14,11 @@ use reqwest::header::HeaderValue;
 use reqwest::redirect::Policy;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
-    ContentBlock, Implementation, ProtocolVersion, ResourceContents,
+    ContentBlock, Implementation, PaginatedRequestParams, ProtocolVersion, ResourceContents, Tool,
 };
 use rmcp::service::{
-    ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RunningService, ServiceError,
+    ClientCacheConfig, ClientInitializeError, ClientLifecycleMode, ClientServiceExt,
+    RunningService, ServiceError,
 };
 use rmcp::transport::DynamicTransportError;
 use rmcp::transport::StreamableHttpClientTransport;
@@ -35,10 +36,13 @@ use crate::config::{Config, McpServer};
 use crate::group::Group;
 use crate::model::describe;
 use crate::secrets::{self, Secrets};
+use crate::tools::TRUNCATED;
 
 /// The largest answer, in bytes. We stop reading above it.
 const MAX_ANSWER_BYTES: usize = 16 << 20;
 const TOO_LARGE: &str = "the answer is larger than 16 MiB";
+/// What we ask an old server for. The newest version of all has no handshake any more.
+const OLD_VERSION: ProtocolVersion = ProtocolVersion::LATEST_WITH_INITIALIZE;
 /// How long the servers have to end after we closed their stdin.
 const STOP_GRACE: Duration = Duration::from_secs(1);
 
@@ -135,7 +139,7 @@ impl Servers {
     ) -> Result<(), StartError> {
         let started = timeout(self.time_limit, async {
             let server = connect(config, settings, token).await?;
-            match server.service.list_all_tools().await {
+            match server.list_tools(wanted).await {
                 Ok(tools) => Ok((server, tools)),
                 Err(error) => Err(server.describe_error(error)),
             }
@@ -151,7 +155,7 @@ impl Servers {
         let mut missing = Vec::new();
         for short in wanted {
             let full = format!("{name}__{short}");
-            let Some(tool) = tools.iter().find(|tool| tool.name == *short) else {
+            let Some(tool) = tools.get(*short) else {
                 missing.push(full);
                 continue;
             };
@@ -178,12 +182,13 @@ impl Servers {
         &self.definitions
     }
 
-    /// Calls a tool once. We never repeat a call, because the first one may have run.
+    /// Calls a tool once. The text of an error ends soon after `max` bytes. We never repeat a call, because the first one may have run.
     pub async fn call(
         &self,
         server: &str,
         tool: &str,
         arguments: Map<String, Value>,
+        max: usize,
     ) -> Result<String, String> {
         let server = self
             .by_name
@@ -196,7 +201,11 @@ impl Servers {
             Ok(Err(error)) => Err(server.describe_error(error)),
             Err(_) => Err(no_answer(self.time_limit)),
         };
-        result.map_err(|message| self.secrets.hide(&message))
+        result.map_err(|message| match self.secrets.hide(&message, max) {
+            (text, false) => text,
+            // Hiding can make the text shorter than the limit, so the caller can't see that something is missing.
+            (text, true) => format!("{text}\n{TRUNCATED}"),
+        })
     }
 
     /// Stops all servers. A program can end by itself after we closed its stdin, but not for long.
@@ -208,7 +217,8 @@ impl Servers {
         let _ = timeout(STOP_GRACE, async {
             for server in self.by_name.values_mut() {
                 let _ = server.service.close().await;
-                if let Some(program) = server.program.get_mut() {
+                // Stops the rest of the group right after the wait, because then its ID is free.
+                if let Some(mut program) = server.program.take() {
                     let _ = program.child.wait().await;
                 }
             }
@@ -219,6 +229,31 @@ impl Servers {
 }
 
 impl Server {
+    /// Reads the list of tools and returns the ones that we want, by name. The library has a function for all pages, but
+    /// it keeps all tools, and stops after 64 pages.
+    async fn list_tools(
+        &self,
+        wanted: &BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, Tool>, ServiceError> {
+        // We need the list only once.
+        let no_cache = ClientCacheConfig::disabled();
+        self.service.set_response_cache_config(no_cache).await;
+        let mut tools = BTreeMap::new();
+        let mut page = PaginatedRequestParams::default();
+        loop {
+            let result = self.service.list_tools(Some(page)).await?;
+            for tool in result.tools {
+                if wanted.contains(&*tool.name) {
+                    tools.entry(tool.name.to_string()).or_insert(tool);
+                }
+            }
+            if result.next_cursor.is_none() {
+                return Ok(tools);
+            }
+            page = PaginatedRequestParams::default().with_cursor(result.next_cursor);
+        }
+    }
+
     /// Describes why a request failed. After an answer that is too large, it also stops the program, because the next
     /// answer comes only after the rest of this one.
     fn describe_error(&self, error: ServiceError) -> String {
@@ -258,7 +293,7 @@ async fn connect(
 ) -> Result<Server, String> {
     let newest = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-        legacy_version: None,
+        legacy_version: Some(OLD_VERSION),
     };
     let result = match connect_once(config, settings, token, newest).await? {
         Err(ClientInitializeError::NoCompatibleProtocolVersion { .. }) => {
@@ -279,7 +314,8 @@ async fn connect_once(
     let info = ClientConfig::new(
         ClientCapabilities::default(),
         Implementation::new("leanvik", env!("CARGO_PKG_VERSION")),
-    );
+    )
+    .with_protocol_version(OLD_VERSION);
     if let Some(url) = &settings.url {
         let http = reqwest::Client::builder()
             // A redirect could send the token to another server.
@@ -290,7 +326,8 @@ async fn connect_once(
             // This would repeat a call.
             .reinit_on_expired_session(false)
             .max_sse_event_size(MAX_ANSWER_BYTES)
-            .max_json_response_size(MAX_ANSWER_BYTES);
+            .max_json_response_size(MAX_ANSWER_BYTES)
+            .max_error_response_size(MAX_ANSWER_BYTES);
         // Otherwise, the library connects again and again in the background.
         options.retry_config = Arc::new(NeverRetry::default());
         options.auth_header = token.map(String::from);

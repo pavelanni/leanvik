@@ -39,7 +39,8 @@ lint:
 # Go's test cache doesn't notice a rebuilt program outside its module. -count=1 turns the cache off.
 test: build mcp-server
 	cd rust && cargo test --locked
-	cd tests && LEANVIK_BIN="$(LEANVIK_BIN)" LEANVIK_MCP_SERVER="$(MCP_SERVER)" go test -count=1 .
+	cd tests && LEANVIK_BIN="$(LEANVIK_BIN)" LEANVIK_MCP_SERVER="$(MCP_SERVER)" \
+		LEANVIK_SCOPE="$(SCOPE)" go test -count=1 .
 
 check: lint test
 
